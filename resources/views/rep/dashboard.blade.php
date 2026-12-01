@@ -532,8 +532,9 @@
                                 <div class="flex items-center gap-2.5 flex-wrap">
                                     <span class="font-black text-slate-900 text-base">{{ $lead->organization_name }}</span>
                                     <span class="px-2.5 py-0.5 bg-slate-100 text-slate-700 text-xs font-semibold rounded-md border border-slate-200">{{ $lead->apparel_category }}</span>
-                                    @if($lead->lead_source === 'landing_page_free_mockup')
-                                        <span class="px-2 py-0.5 bg-purple-100 text-purple-800 text-[10px] font-black uppercase rounded-md border border-purple-200">Free Mockup Ad Lead</span>
+                                    @php $leadMeta = $lead->campaignBadgeMeta(); @endphp
+                                    @if($leadMeta['show_badge'])
+                                        <span class="px-2 py-0.5 {{ $leadMeta['badge_classes'] }} text-[10px] font-black uppercase rounded-md border">{{ $leadMeta['label'] }}</span>
                                     @endif
                                     @if($lead->status === 'new' || !$lead->status)
                                         <span class="px-2 py-0.5 bg-amber-100 text-amber-800 text-[10px] font-black uppercase rounded-md border border-amber-200">New Inquiry</span>

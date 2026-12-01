@@ -356,22 +356,46 @@ class AdminController extends Controller
 
         $quoteRequestsQuery = \App\Models\QuoteRequest::query();
 
+        $allowedCampaignFilters = [
+            'all',
+            QuoteRequest::CAMPAIGN_WEBSITE,
+            QuoteRequest::CAMPAIGN_FREE_MOCKUP,
+            QuoteRequest::CAMPAIGN_CANADIAN,
+            QuoteRequest::CAMPAIGN_CARIBBEAN,
+        ];
+        $quoteCampaignFilter = in_array($request->input('quote_campaign'), $allowedCampaignFilters, true)
+            ? $request->input('quote_campaign')
+            : 'all';
+
+        if ($quoteCampaignFilter !== 'all') {
+            $quoteRequestsQuery->campaignFilter($quoteCampaignFilter);
+        }
+
         if ($request->filled('quote_search')) {
             $qs = $request->input('quote_search');
             $quoteRequestsQuery->where(function ($q) use ($qs) {
                 $q->where('organization_name', 'like', "%{$qs}%")
                   ->orWhere('first_name', 'like', "%{$qs}%")
                   ->orWhere('last_name', 'like', "%{$qs}%")
-                  ->orWhere('email', 'like', "%{$qs}%");
+                  ->orWhere('email', 'like', "%{$qs}%")
+                  ->orWhere('utm_campaign', 'like', "%{$qs}%");
             });
         }
 
         try {
             $quoteRequests = $quoteRequestsQuery->latest()->paginate(50, ['*'], 'quote_page')->withQueryString();
-            $quoteRequestsTotal = \App\Models\QuoteRequest::count();
+            $quoteCampaignCounts = \App\Models\QuoteRequest::campaignCounts();
+            $quoteRequestsTotal = $quoteCampaignCounts['all'];
             $newQuoteRequestsCount = \App\Models\QuoteRequest::where('status', 'new')->count();
         } catch (\Throwable $e) {
             $quoteRequests = collect();
+            $quoteCampaignCounts = [
+                'all'                              => 0,
+                QuoteRequest::CAMPAIGN_WEBSITE     => 0,
+                QuoteRequest::CAMPAIGN_FREE_MOCKUP => 0,
+                QuoteRequest::CAMPAIGN_CANADIAN    => 0,
+                QuoteRequest::CAMPAIGN_CARIBBEAN   => 0,
+            ];
             $quoteRequestsTotal = 0;
             $newQuoteRequestsCount = 0;
         }
@@ -521,7 +545,7 @@ class AdminController extends Controller
 
         return view('admin.dashboard', compact(
             'coaches', 'pendingStores', 'finalizedStoreBatches', 'finalizedStoreBatchesPaginator',
-            'unassignedDesigns', 'allCollections', 'productionStores', 'quoteRequests', 'quoteRequestsTotal', 'newQuoteRequestsCount', 'landingCollections', 'allStores', 'allCoaches',
+            'unassignedDesigns', 'allCollections', 'productionStores', 'quoteRequests', 'quoteRequestsTotal', 'newQuoteRequestsCount', 'quoteCampaignFilter', 'quoteCampaignCounts', 'landingCollections', 'allStores', 'allCoaches',
             'availableSports', 'designCollections', 'passwordResetLogs', 'testimonials', 'sizingCharts', 'heroSettings', 'campaignStores', 'archivedStores', 'finalizedDirectOrderBatches', 'finalizedDirectBatchesPaginator', 'archivedOrderBatches', 'globalSalesSummary', 'archivedBatchesPaginator',
             'salesAgents', 'newsArticles', 'landingSettings', 'salesReps', 'archivedSalesReps'
         ));
@@ -4211,13 +4235,24 @@ class AdminController extends Controller
     {
         $quoteRequestsQuery = QuoteRequest::query();
 
+        $allowedCampaignFilters = [
+            QuoteRequest::CAMPAIGN_WEBSITE,
+            QuoteRequest::CAMPAIGN_FREE_MOCKUP,
+            QuoteRequest::CAMPAIGN_CANADIAN,
+            QuoteRequest::CAMPAIGN_CARIBBEAN,
+        ];
+        if (in_array($request->input('quote_campaign'), $allowedCampaignFilters, true)) {
+            $quoteRequestsQuery->campaignFilter($request->input('quote_campaign'));
+        }
+
         if ($request->filled('quote_search')) {
             $qs = $request->input('quote_search');
             $quoteRequestsQuery->where(function ($q) use ($qs) {
                 $q->where('organization_name', 'like', "%{$qs}%")
                   ->orWhere('first_name', 'like', "%{$qs}%")
                   ->orWhere('last_name', 'like', "%{$qs}%")
-                  ->orWhere('email', 'like', "%{$qs}%");
+                  ->orWhere('email', 'like', "%{$qs}%")
+                  ->orWhere('utm_campaign', 'like', "%{$qs}%");
             });
         }
 
@@ -4259,7 +4294,7 @@ class AdminController extends Controller
         foreach ($quotes as $quote) {
             $package = $quote->package_type ? ucwords(str_replace('_', ' ', $quote->package_type)) : '';
             $status = $quote->status ? ucfirst($quote->status) : 'New';
-            $source = $quote->lead_source === 'landing_page_free_mockup' ? 'Free Mockup Ad Lead' : 'Quote Form';
+            $source = $quote->campaignLabel();
 
             fputcsv($handle, [
                 $quote->id,

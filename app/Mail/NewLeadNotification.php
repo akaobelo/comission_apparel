@@ -30,8 +30,13 @@ class NewLeadNotification extends Mailable
     {
         $org = $this->quoteRequest->organization_name ?: 'New Organization';
         $name = trim($this->quoteRequest->first_name . ' ' . $this->quoteRequest->last_name) ?: 'New Lead';
-        $isMockup = ($this->quoteRequest->package_type === 'free_3d_mockup' || $this->quoteRequest->lead_source === 'landing_page_free_mockup');
-        $label = $isMockup ? 'New Free Mockup Inquiry' : 'New Quote Inquiry';
+        $category = $this->quoteRequest->campaignCategory();
+        $label = match ($category) {
+            QuoteRequest::CAMPAIGN_CANADIAN    => 'New Canadian Campaign Ad Lead',
+            QuoteRequest::CAMPAIGN_CARIBBEAN   => 'New Caribbean Campaign Ad Lead',
+            QuoteRequest::CAMPAIGN_FREE_MOCKUP => 'New Free Mockup Inquiry',
+            default                            => ($this->quoteRequest->package_type === 'free_3d_mockup' ? 'New Free Mockup Inquiry' : 'New Quote Inquiry'),
+        };
 
         return new Envelope(
             subject: "[The Commission Apparel] {$label}: {$org} - {$name}",

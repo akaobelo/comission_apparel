@@ -1,7 +1,17 @@
+@php
+    $campaignCategory = $quoteRequest->campaignCategory();
+    $campaignLabel = $quoteRequest->campaignLabel();
+    $emailHeading = match ($campaignCategory) {
+        \App\Models\QuoteRequest::CAMPAIGN_CANADIAN    => 'New Canadian Campaign Ad Lead Received',
+        \App\Models\QuoteRequest::CAMPAIGN_CARIBBEAN   => 'New Caribbean Campaign Ad Lead Received',
+        \App\Models\QuoteRequest::CAMPAIGN_FREE_MOCKUP => 'New Free Mockup Inquiry Received',
+        default                                        => ($quoteRequest->package_type === 'free_3d_mockup' ? 'New Free Mockup Inquiry Received' : 'New Quote Inquiry Received'),
+    };
+@endphp
 <x-mail::message>
-# 🚀 {{ ($quoteRequest->package_type === 'free_3d_mockup' || $quoteRequest->lead_source === 'landing_page_free_mockup') ? 'New Free Mockup Inquiry Received' : 'New Quote Inquiry Received' }}
+# 🚀 {{ $emailHeading }}
 
-A new inquiry has just been submitted from the **{{ $quoteRequest->lead_source === 'landing_page_free_mockup' ? 'Free Mockup Landing Page (/free-mockup)' : 'Website Quote Form' }}**.
+A new inquiry has just been submitted (**{{ $campaignLabel }}**{{ $quoteRequest->lead_source === 'landing_page_free_mockup' ? ' — /free-mockup' : '' }}).
 
 <x-mail::panel>
 **Contact Details:**

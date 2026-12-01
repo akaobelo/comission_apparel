@@ -851,8 +851,9 @@
                                                     <div class="font-bold text-slate-900 text-sm flex items-center gap-2 flex-wrap">
                                                         <span>{{ $quoteRequest->organization_name }}</span>
                                                         <span class="text-slate-500 font-medium">· {{ $quoteRequest->apparel_category }}</span>
-                                                        @if($quoteRequest->lead_source === 'landing_page_free_mockup')
-                                                            <span class="px-1.5 py-0.2 bg-purple-100 text-purple-800 text-[9px] font-black uppercase rounded border border-purple-200">Free Mockup Lead</span>
+                                                        @php $compactCampaignMeta = $quoteRequest->campaignBadgeMeta(); @endphp
+                                                        @if($compactCampaignMeta['show_badge'])
+                                                            <span class="px-1.5 py-0.2 {{ $compactCampaignMeta['badge_classes'] }} text-[9px] font-black uppercase rounded border">{{ $compactCampaignMeta['short_label'] }}</span>
                                                         @endif
                                                         <span data-quote-status-slot class="inline-flex items-center gap-1.5">
                                                             @if($quoteRequest->status === 'new' || !$quoteRequest->status)
@@ -1615,37 +1616,128 @@
 
         {{-- ═══ QUOTE INQUIRIES TAB (FULL PAGE VIEW) ═══ --}}
         <div x-show="activeAdminTab === 'quote_inquiries'" x-cloak class="space-y-6">
-            <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-                <div class="p-6 border-b border-slate-200 bg-slate-50 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div>
-                        <div class="flex items-center gap-2.5 flex-wrap">
-                            <h2 class="text-lg font-black uppercase tracking-tight text-slate-900 flex items-center gap-2">
-                                <svg class="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg>
-                                Quote Inquiries
-                            </h2>
-                            <span class="px-2.5 py-0.5 rounded-full text-xs font-black bg-blue-100 text-blue-800 border border-blue-200">{{ $quoteRequestsTotal }} Total</span>
-                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-600 border border-slate-200">50 per page</span>
-                            <span data-new-quotes-badge class="px-2.5 py-0.5 rounded-full text-xs font-black bg-blue-600 text-white animate-pulse {{ $newQuoteRequestsCount > 0 ? '' : 'hidden' }}">{{ $newQuoteRequestsCount }} New</span>
-                            <a href="{{ route('admin.quotes.export', request()->only('quote_search')) }}" class="px-3 py-1.5 bg-slate-900 text-white text-[10px] font-bold uppercase tracking-wider rounded-lg hover:bg-slate-800 transition-colors shadow-sm whitespace-nowrap inline-flex items-center gap-1.5" title="Export Inquiries to CSV">
-                                <svg class="w-3.5 h-3.5 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                                Export CSV
-                            </a>
+            <div id="quote-inquiries-tab-panel" class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+                <div class="p-6 border-b border-slate-200 bg-slate-50 flex flex-col gap-4">
+                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div>
+                            <div class="flex items-center gap-2.5 flex-wrap">
+                                <h2 class="text-lg font-black uppercase tracking-tight text-slate-900 flex items-center gap-2">
+                                    <svg class="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg>
+                                    Quote Inquiries
+                                </h2>
+                                <span class="px-2.5 py-0.5 rounded-full text-xs font-black bg-blue-100 text-blue-800 border border-blue-200">{{ $quoteRequestsTotal }} Total</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-600 border border-slate-200">50 per page</span>
+                                <span data-new-quotes-badge class="px-2.5 py-0.5 rounded-full text-xs font-black bg-blue-600 text-white animate-pulse {{ $newQuoteRequestsCount > 0 ? '' : 'hidden' }}">{{ $newQuoteRequestsCount }} New</span>
+                                <a href="{{ route('admin.quotes.export', request()->only('quote_search', 'quote_campaign')) }}" class="px-3 py-1.5 bg-slate-900 text-white text-[10px] font-bold uppercase tracking-wider rounded-lg hover:bg-slate-800 transition-colors shadow-sm whitespace-nowrap inline-flex items-center gap-1.5" title="Export Inquiries to CSV">
+                                    <svg class="w-3.5 h-3.5 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                                    Export CSV
+                                </a>
+                            </div>
+                            <p class="text-xs text-slate-500 mt-1">Public quote inquiries and lead requests from coaches and organizations.</p>
                         </div>
-                        <p class="text-xs text-slate-500 mt-1">Public quote inquiries and lead requests from coaches and organizations.</p>
+                        <form action="{{ route('admin.dashboard') }}" method="GET" class="flex gap-2 max-w-sm w-full"
+                              hx-get="{{ route('admin.dashboard') }}"
+                              hx-target="#quote-inquiries-full-results"
+                              hx-select="#quote-inquiries-full-results"
+                              hx-swap="outerHTML"
+                              hx-trigger="input from:input[name='quote_search'] delay:300ms, submit"
+                              hx-push-url="true">
+                            <input type="hidden" name="tab" value="quote_inquiries">
+                            @if(($quoteCampaignFilter ?? 'all') !== 'all')
+                                <input type="hidden" name="quote_campaign" value="{{ $quoteCampaignFilter }}">
+                            @endif
+                            <input type="text" name="quote_search" value="{{ request('quote_search') }}" placeholder="Search inquiries by name, org, email, campaign..." class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-xs focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                            <button type="submit" class="px-3.5 py-2 bg-slate-900 text-white text-xs font-bold rounded-lg hover:bg-black transition-colors">Search</button>
+                            @if(request('quote_search'))
+                                <a href="{{ route('admin.dashboard', array_filter(['tab' => 'quote_inquiries', 'quote_campaign' => ($quoteCampaignFilter ?? 'all') !== 'all' ? $quoteCampaignFilter : null])) }}" class="px-3 py-2 bg-slate-100 text-slate-600 text-xs font-bold rounded-lg hover:bg-slate-200 transition-colors">Clear</a>
+                            @endif
+                        </form>
                     </div>
-                    <form action="{{ route('admin.dashboard') }}" method="GET" class="flex gap-2 max-w-sm w-full"
-                          hx-get="{{ route('admin.dashboard') }}"
-                          hx-target="#quote-inquiries-full-results"
-                          hx-select="#quote-inquiries-full-results"
-                          hx-swap="outerHTML"
-                          hx-trigger="input from:input[name='quote_search'] delay:300ms, submit"
-                          hx-push-url="true">
-                        <input type="text" name="quote_search" value="{{ request('quote_search') }}" placeholder="Search inquiries by name, org, email..." class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-xs focus:border-primary focus:ring-1 focus:ring-primary outline-none">
-                        <button type="submit" class="px-3.5 py-2 bg-slate-900 text-white text-xs font-bold rounded-lg hover:bg-black transition-colors">Search</button>
-                        @if(request('quote_search'))
-                            <a href="{{ route('admin.dashboard') }}" class="px-3 py-2 bg-slate-100 text-slate-600 text-xs font-bold rounded-lg hover:bg-slate-200 transition-colors">Clear</a>
-                        @endif
-                    </form>
+
+                    {{-- Lead Source / Ad Campaign Filter & Count Pills --}}
+                    @php
+                        $activeCampaign = $quoteCampaignFilter ?? 'all';
+                        $campaignCounts = $quoteCampaignCounts ?? ['all' => $quoteRequestsTotal, 'website' => 0, 'free_mockup_ad' => 0, 'canadian_ad' => 0, 'caribbean_ad' => 0];
+                        $campaignFilterPills = [
+                            [
+                                'key'            => 'all',
+                                'label'          => 'All Leads',
+                                'count'          => $campaignCounts['all'] ?? 0,
+                                'active_class'   => 'bg-slate-900 text-white border-slate-900 shadow-sm',
+                                'inactive_class' => 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100',
+                                'count_active'   => 'bg-white/20 text-white',
+                                'count_inactive' => 'bg-slate-100 text-slate-700',
+                                'dot_class'      => 'bg-slate-400',
+                            ],
+                            [
+                                'key'            => \App\Models\QuoteRequest::CAMPAIGN_WEBSITE,
+                                'label'          => 'Website Quote Form',
+                                'count'          => $campaignCounts[\App\Models\QuoteRequest::CAMPAIGN_WEBSITE] ?? 0,
+                                'active_class'   => 'bg-slate-700 text-white border-slate-700 shadow-sm',
+                                'inactive_class' => 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100',
+                                'count_active'   => 'bg-white/20 text-white',
+                                'count_inactive' => 'bg-slate-100 text-slate-700',
+                                'dot_class'      => 'bg-slate-500',
+                            ],
+                            [
+                                'key'            => \App\Models\QuoteRequest::CAMPAIGN_FREE_MOCKUP,
+                                'label'          => 'Free Mockup Ad',
+                                'count'          => $campaignCounts[\App\Models\QuoteRequest::CAMPAIGN_FREE_MOCKUP] ?? 0,
+                                'active_class'   => 'bg-purple-600 text-white border-purple-600 shadow-sm',
+                                'inactive_class' => 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100',
+                                'count_active'   => 'bg-white/20 text-white',
+                                'count_inactive' => 'bg-purple-100 text-purple-900',
+                                'dot_class'      => 'bg-purple-500',
+                            ],
+                            [
+                                'key'            => \App\Models\QuoteRequest::CAMPAIGN_CANADIAN,
+                                'label'          => 'Canadian Campaign Ad',
+                                'count'          => $campaignCounts[\App\Models\QuoteRequest::CAMPAIGN_CANADIAN] ?? 0,
+                                'active_class'   => 'bg-red-600 text-white border-red-600 shadow-sm',
+                                'inactive_class' => 'bg-red-50 text-red-800 border-red-200 hover:bg-red-100',
+                                'count_active'   => 'bg-white/20 text-white',
+                                'count_inactive' => 'bg-red-100 text-red-900',
+                                'dot_class'      => 'bg-red-500',
+                            ],
+                            [
+                                'key'            => \App\Models\QuoteRequest::CAMPAIGN_CARIBBEAN,
+                                'label'          => 'Caribbean Campaign Ad',
+                                'count'          => $campaignCounts[\App\Models\QuoteRequest::CAMPAIGN_CARIBBEAN] ?? 0,
+                                'active_class'   => 'bg-blue-600 text-white border-blue-600 shadow-sm',
+                                'inactive_class' => 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100',
+                                'count_active'   => 'bg-white/20 text-white',
+                                'count_inactive' => 'bg-blue-100 text-blue-900',
+                                'dot_class'      => 'bg-blue-500',
+                            ],
+                        ];
+                    @endphp
+                    <div class="flex items-center gap-2 flex-wrap pt-1" data-quote-campaign-filters>
+                        @foreach($campaignFilterPills as $pill)
+                            @php
+                                $isActivePill = $activeCampaign === $pill['key'];
+                                $pillParams = array_filter([
+                                    'tab'            => 'quote_inquiries',
+                                    'quote_campaign' => $pill['key'] !== 'all' ? $pill['key'] : null,
+                                    'quote_search'   => request('quote_search'),
+                                ]);
+                                $pillUrl = route('admin.dashboard', $pillParams);
+                            @endphp
+                            <a href="{{ $pillUrl }}"
+                               hx-get="{{ $pillUrl }}"
+                               hx-target="#quote-inquiries-tab-panel"
+                               hx-select="#quote-inquiries-tab-panel"
+                               hx-swap="outerHTML"
+                               hx-push-url="true"
+                               data-campaign-pill="{{ $pill['key'] }}"
+                               class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors {{ $isActivePill ? $pill['active_class'] : $pill['inactive_class'] }}">
+                                @unless($isActivePill)
+                                    <span class="w-2 h-2 rounded-full {{ $pill['dot_class'] }}"></span>
+                                @endunless
+                                <span>{{ $pill['label'] }}</span>
+                                <span class="px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none {{ $isActivePill ? $pill['count_active'] : $pill['count_inactive'] }}">{{ $pill['count'] }}</span>
+                            </a>
+                        @endforeach
+                    </div>
                 </div>
                 <div id="quote-inquiries-full-results"
                      x-data="{
@@ -1733,11 +1825,12 @@
                                                    class="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-500 cursor-pointer">
                                         </div>
                                         <div class="min-w-0 flex-1">
+                                        @php $campaignMeta = $quoteRequest->campaignBadgeMeta(); @endphp
                                         <div class="flex items-center gap-2.5 flex-wrap">
                                             <span class="font-black text-slate-900 text-base">{{ $quoteRequest->organization_name }}</span>
                                             <span class="px-2.5 py-0.5 bg-slate-100 text-slate-700 text-xs font-semibold rounded-md border border-slate-200">{{ $quoteRequest->apparel_category }}</span>
-                                            @if($quoteRequest->lead_source === 'landing_page_free_mockup')
-                                                <span class="px-2 py-0.5 bg-purple-100 text-purple-800 text-[10px] font-black uppercase rounded-md border border-purple-200">Free Mockup Ad Lead</span>
+                                            @if($campaignMeta['show_badge'])
+                                                <span class="px-2 py-0.5 {{ $campaignMeta['badge_classes'] }} text-[10px] font-black uppercase rounded-md border">{{ $campaignMeta['label'] }}</span>
                                             @endif
                                             <span data-quote-status-slot class="inline-flex items-center gap-2 flex-wrap">
                                                 @if($quoteRequest->status === 'new' || !$quoteRequest->status)
@@ -1790,8 +1883,8 @@
                                             </div>
                                         </div>
                                         @if($quoteRequest->utm_source || $quoteRequest->utm_campaign || $quoteRequest->utm_medium)
-                                            <div class="mt-2.5 inline-flex flex-wrap items-center gap-2 bg-purple-50 border border-purple-200 px-3 py-1.5 rounded-lg text-xs text-purple-900">
-                                                <span class="font-black uppercase tracking-wider text-[10px] text-purple-700">Ad Campaign:</span>
+                                            <div class="mt-2.5 inline-flex flex-wrap items-center gap-2 {{ $campaignMeta['box_classes'] }} border px-3 py-1.5 rounded-lg text-xs">
+                                                <span class="font-black uppercase tracking-wider text-[10px] {{ $campaignMeta['box_label_classes'] }}">Ad Campaign:</span>
                                                 @if($quoteRequest->utm_source) <span>Source: <strong>{{ $quoteRequest->utm_source }}</strong></span> @endif
                                                 @if($quoteRequest->utm_medium) <span>· Medium: <strong>{{ $quoteRequest->utm_medium }}</strong></span> @endif
                                                 @if($quoteRequest->utm_campaign) <span>· Campaign: <strong>{{ $quoteRequest->utm_campaign }}</strong></span> @endif
