@@ -1113,6 +1113,24 @@ class ManufacturerExcelGenderSafeguardsTest extends TestCase
             $this->assertSame('YL', $sheet3Rows[4][7] ?? '');
             $this->assertSame('', $sheet3Rows[4][8] ?? '');
 
+            // Row 7 (index 5 in non-empty rows, Excel row 7): Product Mockups repeated directly above Size Breakdown Summary
+            $this->assertSame('PRODUCT MOCKUPS', $sheet3Rows[5][0] ?? '');
+            $this->assertSame('SIZE BREAKDOWN SUMMARY', $sheet3Rows[6][0] ?? '');
+
+            // Verify drawing2.xml anchors product mockups on BOTH Row 2 (0-based row 1) AND the summary mockup row (0-based row 6)
+            $d2Doc = new \SimpleXMLElement($drawing2Xml);
+            $d2Doc->registerXPathNamespace('xdr', 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing');
+            $anchors = $d2Doc->xpath('//xdr:oneCellAnchor');
+            $anchorCoords = [];
+            foreach ($anchors as $anchor) {
+                $from = $anchor->children('http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing')->from;
+                $anchorCoords[] = [(int) $from->col, (int) $from->row];
+            }
+            $this->assertContains([7, 1], $anchorCoords);
+            $this->assertContains([8, 1], $anchorCoords);
+            $this->assertContains([7, 6], $anchorCoords);
+            $this->assertContains([8, 6], $anchorCoords);
+
             // Size Breakdown Summary & Grand Total row at bottom
             $lastRow = end($sheet3Rows);
             $this->assertSame('TOTAL QUANTITY', $lastRow[5] ?? '');

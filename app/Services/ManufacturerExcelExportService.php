@@ -1046,28 +1046,33 @@ class ManufacturerExcelExportService
             [0, $bannerText, 's', 9],
         ]);
 
-        // Row 2: Tall Product Mockup Image Row (height 135pt = ~180px)
-        $imageRowCells = [];
-        for ($i = 0; $i < $fixedCount; $i++) {
-            $imageRowCells[] = [$i, $i === 0 ? 'PRODUCT MOCKUPS' : '', 's', 11];
-        }
-        foreach ($colKeys as $idx => $cKey) {
-            $colIdx = $fixedCount + $idx;
-            $imageRowCells[] = [$colIdx, '', 's', 11];
-            if (isset($colMediaMap[$cKey])) {
-                $mIdx = $colMediaMap[$cKey];
-                $drawings[] = [
-                    'col'        => $colIdx,
-                    'row'        => 1, // 0-based Row 2
-                    'media_idx'  => $mIdx,
-                    'width_px'   => $mediaFiles[$mIdx]['width'],
-                    'height_px'  => $mediaFiles[$mIdx]['height'],
-                    'cell_w_px'  => 145,
-                    'cell_h_px'  => 180,
-                ];
+        // Helper to emit the Tall Product Mockup Image Row (height 135pt = ~180px)
+        $emitMockupImageRow = function (int $rowNum) use (&$rowsXml, &$drawings, $fixedCount, $colKeys, $colMediaMap, $mediaFiles): void {
+            $imageRowCells = [];
+            for ($i = 0; $i < $fixedCount; $i++) {
+                $imageRowCells[] = [$i, $i === 0 ? 'PRODUCT MOCKUPS' : '', 's', 11];
             }
-        }
-        $rowsXml[] = $this->buildRowXml(2, 135, $imageRowCells);
+            foreach ($colKeys as $idx => $cKey) {
+                $colIdx = $fixedCount + $idx;
+                $imageRowCells[] = [$colIdx, '', 's', 11];
+                if (isset($colMediaMap[$cKey])) {
+                    $mIdx = $colMediaMap[$cKey];
+                    $drawings[] = [
+                        'col'        => $colIdx,
+                        'row'        => $rowNum - 1, // 0-based row index for Excel drawing anchor
+                        'media_idx'  => $mIdx,
+                        'width_px'   => $mediaFiles[$mIdx]['width'],
+                        'height_px'  => $mediaFiles[$mIdx]['height'],
+                        'cell_w_px'  => 145,
+                        'cell_h_px'  => 180,
+                    ];
+                }
+            }
+            $rowsXml[] = $this->buildRowXml($rowNum, 135, $imageRowCells);
+        };
+
+        // Row 2: Tall Product Mockup Image Row (height 135pt = ~180px)
+        $emitMockupImageRow(2);
 
         // Row 3: Dark Header Row (#18181B background, bold white text)
         $headerCells = [];
@@ -1125,7 +1130,11 @@ class ManufacturerExcelExportService
         // Blank separator row
         $currentRow++;
 
-        // Size Breakdown Matrix Summary Block at bottom of Sheet 1
+        // Repeat Product Mockup Images Row directly above the Size Breakdown Summary (matching Sheet 1)
+        $emitMockupImageRow($currentRow);
+        $currentRow++;
+
+        // Size Breakdown Matrix Summary Block at bottom of Sheet 3
         $summaryHeaderCells = [
             [0, 'SIZE BREAKDOWN SUMMARY', 's', 2],
             [1, '', 's', 2],
