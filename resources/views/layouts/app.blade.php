@@ -341,5 +341,27 @@
             </a>
         @endif
     @endauth
+    <script>
+        (function () {
+            try {
+                var params = new URLSearchParams(window.location.search);
+                var utms = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
+                utms.forEach(function (key) {
+                    var urlVal = params.get(key);
+                    if (urlVal) {
+                        sessionStorage.setItem(key, urlVal);
+                    }
+                    var resolved = urlVal || sessionStorage.getItem(key);
+                    if (resolved) {
+                        document.querySelectorAll('input[type="hidden"][name="' + key + '"]').forEach(function (el) {
+                            if (!el.value || urlVal) {
+                                el.value = resolved;
+                            }
+                        });
+                    }
+                });
+            } catch (e) {}
+        })();
+    </script>
 </body>
 </html>

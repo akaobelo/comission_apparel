@@ -29,6 +29,11 @@
 
         <form action="{{ route('quote.store') }}" method="POST" class="relative z-10 space-y-6">
             @csrf
+            <input type="hidden" name="utm_source" value="{{ old('utm_source', request('utm_source')) }}">
+            <input type="hidden" name="utm_medium" value="{{ old('utm_medium', request('utm_medium')) }}">
+            <input type="hidden" name="utm_campaign" value="{{ old('utm_campaign', request('utm_campaign')) }}">
+            <input type="hidden" name="utm_term" value="{{ old('utm_term', request('utm_term')) }}">
+            <input type="hidden" name="utm_content" value="{{ old('utm_content', request('utm_content')) }}">
 
             @if(session('success'))
                 <div class="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm font-bold text-green-700">

@@ -227,4 +227,39 @@ class QuoteInquiryCampaignTrackingTest extends TestCase
         $caribMail = new NewLeadNotification($caribbean);
         $this->assertStringContainsString('New Caribbean Campaign Ad Lead', $caribMail->envelope()->subject);
     }
+
+    public function test_main_quote_form_captures_and_persists_utm_campaign_parameters(): void
+    {
+        $getResp = $this->get(route('quote.show', [
+            'utm_source'   => 'Facebook Ads',
+            'utm_campaign' => 'Lead Gen - Titans Track Club – Jamaican Targeting',
+        ]));
+        $getResp->assertOk();
+        $getResp->assertSee('name="utm_campaign" value="Lead Gen - Titans Track Club – Jamaican Targeting"', false);
+        $getResp->assertSee('name="utm_source" value="Facebook Ads"', false);
+
+        $postResp = $this->post(route('quote.store'), [
+            'first_name'         => 'Kerith',
+            'last_name'          => 'Graham',
+            'position_title'     => 'Head Coach',
+            'email'              => 'kerith@example.com',
+            'email_confirmation' => 'kerith@example.com',
+            'phone'              => '8762148585',
+            'organization_name'  => 'Supreme Athletes',
+            'apparel_category'   => 'Track & Field',
+            'estimated_quantity' => 12,
+            'package_type'       => 'full_program_bundle',
+            'utm_source'         => 'Facebook Ads',
+            'utm_medium'         => 'paid',
+            'utm_campaign'       => 'Lead Gen - Titans Track Club – Jamaican Targeting',
+            'utm_content'        => 'Carousel Ad',
+        ]);
+        $postResp->assertRedirect(route('quote.success'));
+
+        $quote = QuoteRequest::where('organization_name', 'Supreme Athletes')->firstOrFail();
+        $this->assertSame('Facebook Ads', $quote->utm_source);
+        $this->assertSame('Lead Gen - Titans Track Club – Jamaican Targeting', $quote->utm_campaign);
+        $this->assertSame(QuoteRequest::CAMPAIGN_CARIBBEAN, $quote->campaignCategory());
+        $this->assertSame('Caribbean Campaign Ad', $quote->campaignLabel());
+    }
 }

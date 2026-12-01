@@ -52,11 +52,16 @@ class QuoteRequestController extends Controller
             'target_delivery_date' => ['nullable', 'date'],
             'design_vision'        => ['nullable', 'string'],
             'sales_rep'            => ['nullable', 'string', 'max:255'],
+            'utm_source'           => ['nullable', 'string', 'max:255'],
+            'utm_medium'           => ['nullable', 'string', 'max:255'],
+            'utm_campaign'         => ['nullable', 'string', 'max:255'],
+            'utm_term'             => ['nullable', 'string', 'max:255'],
+            'utm_content'          => ['nullable', 'string', 'max:255'],
         ]);
 
         try {
             $quote = QuoteRequest::create($validated + [
-                'status' => 'new',
+                'status'      => 'new',
                 'lead_source' => 'quote_form',
             ]);
         } catch (\Throwable $e) {
