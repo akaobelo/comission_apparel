@@ -263,4 +263,59 @@ class StoreReopenBatchSeparationAndPaymentTest extends TestCase
         // Should NOT take the Pay by Check (not_applicable) path
         $this->assertNotEquals('not_applicable', $draft->fresh()->payment_status);
     }
+
+    public function test_standalone_backpack_with_legacy_default_size_exports_as_one_size_only()
+    {
+        $coach = User::factory()->create(['role' => 'coach']);
+
+        $store = TeamStore::create([
+            'user_id' => $coach->id,
+            'name' => 'Blue Chip Athletics',
+            'slug' => 'blue-chip-backpack-test',
+            'status' => 'submitted_to_admin',
+            'pricing_approved' => true,
+            'payment_mode' => 'in_house',
+        ]);
+
+        $order = ParentOrder::create([
+            'team_store_id' => $store->id,
+            'batch_id' => 'batch-backpack-default-as',
+            'order_type' => 'store',
+            'athlete_first_name' => 'Kaelin',
+            'athlete_last_name' => 'Adderley',
+            'parent_email' => 'kaelin@bluechip.test',
+            'gender' => 'Mens / Boys',
+            'items_json' => [[
+                'name' => 'BCA Backpack',
+                'type' => 'backpack',
+                'types' => ['backpack'],
+                'qty' => 1,
+                'gender' => 'Mens / Boys',
+                'sizes' => ['default' => 'AS'],
+            ]],
+            'status' => 'Submitted to Admin',
+            'payment_status' => 'paid',
+            'subtotal' => 65.00,
+            'total_paid' => 65.00,
+            'submitted_at' => now(),
+        ]);
+
+        $xlsxPath = app(\App\Services\ManufacturerExcelExportService::class)
+            ->generateXlsx(collect([$order]), $store, 'Blue Chip Athletics');
+
+        $this->assertFileExists($xlsxPath);
+
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($xlsxPath) === true);
+
+        $sheet1Xml = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
+        $sheet2Xml = (string) $zip->getFromName('xl/worksheets/sheet2.xml');
+        $sharedStringsXml = (string) $zip->getFromName('xl/sharedStrings.xml');
+        $zip->close();
+        @unlink($xlsxPath);
+
+        $allText = $sheet1Xml . "\n" . $sheet2Xml . "\n" . $sharedStringsXml;
+        $this->assertStringNotContainsString('Default: AS', $allText);
+        $this->assertStringContainsString('One Size', $allText);
+    }
 }

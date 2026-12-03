@@ -581,6 +581,15 @@ class ManufacturerExcelExportService
 
                     $sizesMap = (isset($item['sizes']) && is_array($item['sizes'])) ? array_filter($item['sizes'], fn($v) => $v !== null && $v !== '') : [];
 
+                    // Strip bogus 'default' fallback size (e.g. 'AS') from purely non-sized items like standalone Backpacks
+                    if (!empty($itemTypes) && empty(array_intersect($itemTypes, DesignCatalog::sizedTypes()))) {
+                        $sizesMap = array_filter(
+                            $sizesMap,
+                            fn($v, $k) => $k !== 'default' && !is_numeric($k),
+                            ARRAY_FILTER_USE_BOTH
+                        );
+                    }
+
                     // Check if this item also includes non-sized package items (like a Backpack inside a Uniform Package)
                     $extraNonSized = [];
                     foreach ($itemTypes as $t) {

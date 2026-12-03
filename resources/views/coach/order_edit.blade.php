@@ -235,8 +235,8 @@ document.addEventListener('alpine:init', () => {
                 storeItem.sizedTypes.forEach(t => {
                     sizes[t] = 'AS'; // default size
                 });
-            } else {
-                sizes['default'] = 'AS'; // fallback
+            } else if (!storeItem.types || storeItem.types.length === 0) {
+                sizes['default'] = 'AS'; // fallback only when item has no defined garment types
             }
             
             this.items.push({

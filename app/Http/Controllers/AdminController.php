@@ -3363,8 +3363,16 @@ class AdminController extends Controller
                                 }
                             }
                         } elseif (isset($item['sizes']) && is_array($item['sizes'])) {
-                            $isMultiSize = count($item['sizes']) > 1;
-                            foreach ($item['sizes'] as $t => $s) {
+                            $itemTypesList = isset($item['types']) && is_array($item['types'])
+                                ? $item['types']
+                                : (!empty($item['type']) ? [$item['type']] : []);
+                            $isPurelyNonSized = !empty($itemTypesList)
+                                && empty(array_intersect($itemTypesList, \App\Models\DesignCatalog::sizedTypes()));
+                            $filteredSizes = $isPurelyNonSized
+                                ? array_filter($item['sizes'], fn($v, $k) => $k !== 'default' && !is_numeric($k), ARRAY_FILTER_USE_BOTH)
+                                : $item['sizes'];
+                            $isMultiSize = count($filteredSizes) > 1;
+                            foreach ($filteredSizes as $t => $s) {
                                 if (empty($s)) continue;
                                 if ($t === 'default' || is_numeric($t) || !$isMultiSize) {
                                     $sizesArr[] = $s;
@@ -3372,6 +3380,9 @@ class AdminController extends Controller
                                     $typeLabel = \App\Models\DesignCatalog::formatTypeLabel($t);
                                     $sizesArr[] = "$typeLabel: $s";
                                 }
+                            }
+                            if (empty($sizesArr) && $isPurelyNonSized) {
+                                $sizesArr[] = 'One Size';
                             }
                         }
                         $sizesStr = !empty($sizesArr) ? implode(' | ', $sizesArr) : ($item['size'] ?? 'N/A');
@@ -3576,8 +3587,16 @@ class AdminController extends Controller
                                 }
                             }
                         } elseif (isset($item['sizes']) && is_array($item['sizes'])) {
-                            $isMultiSize = count($item['sizes']) > 1;
-                            foreach ($item['sizes'] as $t => $s) {
+                            $itemTypesList = isset($item['types']) && is_array($item['types'])
+                                ? $item['types']
+                                : (!empty($item['type']) ? [$item['type']] : []);
+                            $isPurelyNonSized = !empty($itemTypesList)
+                                && empty(array_intersect($itemTypesList, \App\Models\DesignCatalog::sizedTypes()));
+                            $filteredSizes = $isPurelyNonSized
+                                ? array_filter($item['sizes'], fn($v, $k) => $k !== 'default' && !is_numeric($k), ARRAY_FILTER_USE_BOTH)
+                                : $item['sizes'];
+                            $isMultiSize = count($filteredSizes) > 1;
+                            foreach ($filteredSizes as $t => $s) {
                                 if (empty($s)) continue;
                                 if ($t === 'default' || is_numeric($t) || !$isMultiSize) {
                                     $sizesArr[] = $s;
@@ -3585,6 +3604,9 @@ class AdminController extends Controller
                                     $typeLabel = \App\Models\DesignCatalog::formatTypeLabel($t);
                                     $sizesArr[] = "$typeLabel: $s";
                                 }
+                            }
+                            if (empty($sizesArr) && $isPurelyNonSized) {
+                                $sizesArr[] = 'One Size';
                             }
                         }
                         $sizesStr = !empty($sizesArr) ? implode(' | ', $sizesArr) : ($item['size'] ?? 'N/A');
