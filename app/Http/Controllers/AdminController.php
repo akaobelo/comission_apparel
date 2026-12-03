@@ -108,9 +108,12 @@ class AdminController extends Controller
 
         // Finalized store batches paginated by batch_id
         $finalizedStoreBatchQuery = ParentOrder::whereNotNull('team_store_id')
-            ->where('order_type', '!=', 'direct')
+            ->where(function ($q) {
+                $q->whereNull('order_type')
+                  ->orWhere('order_type', '!=', 'direct');
+            })
             ->whereNotNull('batch_id')
-            ->where('status', '!=', 'Pending')
+            ->whereNotIn('status', ['Pending', 'Pending Payment', 'Draft'])
             ->where('is_archived', false);
 
         if ($request->filled('finalized_master_search')) {
@@ -155,7 +158,7 @@ class AdminController extends Controller
 
         $finalizedStoreBatches = ParentOrder::whereIn('batch_id', $finalizedStoreBatchIds->pluck('batch_id'))
             ->where('is_archived', false)
-            ->where('status', '!=', 'Pending Payment')
+            ->whereNotIn('status', ['Pending', 'Pending Payment', 'Draft'])
             ->with(['user', 'teamStore', 'teamStore.items'])
             ->get()
             ->groupBy('batch_id');
@@ -223,14 +226,26 @@ class AdminController extends Controller
         }
         $productionStores = $activeStoresQuery->orderBy('sort_order', 'asc')->orderByDesc('created_at')->orderByDesc('id')->get();
 
-        // Finalized direct orders paginated by batch_id
+        // Finalized direct orders paginated by batch_id (strictly excluding batches that belong to Master Store Orders)
         $finalizedDirectBatchQuery = ParentOrder::where(function($q) {
                 $q->where('order_type', 'direct')
                   ->orWhereNull('team_store_id');
             })
             ->whereNotNull('batch_id')
-            ->whereNotIn('status', ['Pending', 'Draft'])
-            ->where('is_archived', false);
+            ->whereNotIn('status', ['Pending', 'Pending Payment', 'Draft'])
+            ->where('is_archived', false)
+            ->whereNotIn('batch_id', function ($sub) {
+                $sub->select('batch_id')
+                    ->from('parent_orders')
+                    ->whereNotNull('team_store_id')
+                    ->whereNotNull('batch_id')
+                    ->where('is_archived', false)
+                    ->where(function ($oq) {
+                        $oq->whereNull('order_type')
+                           ->orWhere('order_type', '!=', 'direct');
+                    })
+                    ->whereNotIn('status', ['Pending', 'Pending Payment', 'Draft']);
+            });
 
         if ($request->filled('finalized_direct_search')) {
             $search = trim((string) $request->finalized_direct_search);
@@ -268,7 +283,7 @@ class AdminController extends Controller
 
         $finalizedDirectOrderBatches = ParentOrder::whereIn('batch_id', $finalizedDirectBatchIds->pluck('batch_id'))
             ->where('is_archived', false)
-            ->where('status', '!=', 'Pending Payment')
+            ->whereNotIn('status', ['Pending', 'Pending Payment', 'Draft'])
             ->with(['user', 'teamStore'])
             ->get()
             ->groupBy('batch_id');
@@ -1037,9 +1052,39 @@ class AdminController extends Controller
         ));
     }
 
+    protected function reopenStoreIfNoActiveBatches(int $storeId): bool
+    {
+        $store = TeamStore::find($storeId);
+        if (!$store || $store->status !== 'submitted_to_admin') {
+            return false;
+        }
+
+        $hasRemainingActiveBatch = ParentOrder::where('team_store_id', $store->id)
+            ->whereNotNull('batch_id')
+            ->where('is_archived', false)
+            ->where(function ($q) {
+                $q->whereNull('order_type')
+                  ->orWhere('order_type', '!=', 'direct');
+            })
+            ->whereNotIn('status', ['Pending', 'Pending Payment', 'Draft'])
+            ->exists();
+
+        if (!$hasRemainingActiveBatch) {
+            $store->update(['status' => 'approved']);
+            return true;
+        }
+
+        return false;
+    }
+
     public function archiveOrder(ParentOrder $order)
     {
         $order->update(['is_archived' => true]);
+
+        if ($order->team_store_id && $order->batch_id) {
+            $this->reopenStoreIfNoActiveBatches((int) $order->team_store_id);
+        }
+
         return back()->with('success', "Order #{$order->id} archived successfully.");
     }
 
@@ -1051,8 +1096,25 @@ class AdminController extends Controller
 
     public function archiveOrderBatch($batchId)
     {
+        $affectedStoreIds = ParentOrder::where('batch_id', $batchId)
+            ->whereNotNull('team_store_id')
+            ->distinct()
+            ->pluck('team_store_id');
+
         ParentOrder::where('batch_id', $batchId)->update(['is_archived' => true]);
-        return back()->with('success', 'Order batch archived successfully.');
+
+        $reopenedAny = false;
+        foreach ($affectedStoreIds as $storeId) {
+            if ($this->reopenStoreIfNoActiveBatches((int) $storeId)) {
+                $reopenedAny = true;
+            }
+        }
+
+        $message = $reopenedAny
+            ? 'Order batch archived successfully and the store has been reopened for new orders.'
+            : 'Order batch archived successfully.';
+
+        return back()->with('success', $message);
     }
 
     public function unarchiveOrderBatch($batchId)
@@ -2208,6 +2270,7 @@ class AdminController extends Controller
             }
         }
 
+        $previousDeadline = $store->order_deadline;
         if ($request->filled('order_deadline')) {
             $deadlineTime = $request->input('order_deadline_time', '23:59');
             $hour = ($deadlineTime === '23:59' || $deadlineTime === '23:59:59') ? 23 : 0;
@@ -2220,6 +2283,31 @@ class AdminController extends Controller
             $validated['order_deadline'] = null;
         }
         unset($validated['order_deadline_time']);
+
+        // If a finalized store has no active finalized batches left (e.g. its batch was archived)
+        // and the admin extends the deadline into the future without manually changing the status dropdown,
+        // automatically reopen the store so parents can place orders.
+        if (
+            $store->status === 'submitted_to_admin'
+            && $validated['status'] === 'submitted_to_admin'
+            && $validated['order_deadline']
+            && $validated['order_deadline']->isFuture()
+            && (!$previousDeadline || !$previousDeadline->equalTo($validated['order_deadline']))
+        ) {
+            $hasActiveStoreBatch = ParentOrder::where('team_store_id', $store->id)
+                ->whereNotNull('batch_id')
+                ->where('is_archived', false)
+                ->where(function ($q) {
+                    $q->whereNull('order_type')
+                      ->orWhere('order_type', '!=', 'direct');
+                })
+                ->whereNotIn('status', ['Pending', 'Pending Payment', 'Draft'])
+                ->exists();
+
+            if (!$hasActiveStoreBatch) {
+                $validated['status'] = 'approved';
+            }
+        }
 
         $store->update($validated);
 
@@ -3358,12 +3446,21 @@ class AdminController extends Controller
             $unbatchedOrders = $store->parentOrders()
                 ->whereNull('batch_id')
                 ->where('is_archived', false)
+                ->where(function ($q) {
+                    $q->whereNull('order_type')
+                      ->orWhere('order_type', '!=', 'direct');
+                })
+                ->whereNotIn('status', ['Pending Payment', 'Draft'])
                 ->where('payment_status', 'paid');
         } else {
             $unbatchedOrders = $store->parentOrders()
                 ->whereNull('batch_id')
                 ->where('is_archived', false)
-                ->where('status', '!=', 'Pending Payment');
+                ->where(function ($q) {
+                    $q->whereNull('order_type')
+                      ->orWhere('order_type', '!=', 'direct');
+                })
+                ->whereNotIn('status', ['Pending Payment', 'Draft']);
         }
 
         $count = $unbatchedOrders->count();

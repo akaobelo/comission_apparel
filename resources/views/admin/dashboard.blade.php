@@ -723,9 +723,25 @@
                                                             501(c)(3)
                                                         </span>
                                                     @endif
-                                                    @if($store && $store->isCheckPayment())
+                                                    @php
+                                                        $masterBatchAllPaid = $batchOrders->isNotEmpty() && $batchOrders->every(fn($o) => $o->payment_status === 'paid');
+                                                        $masterBatchAnyPaid = $batchOrders->contains(fn($o) => $o->payment_status === 'paid');
+                                                    @endphp
+                                                    @if($masterBatchAllPaid)
+                                                        <span class="px-1.5 py-0.5 bg-green-100 text-green-800 text-[9px] font-black uppercase tracking-wider rounded border border-green-200">
+                                                            ✓ Paid Online
+                                                        </span>
+                                                    @elseif($store && $store->isCheckPayment())
                                                         <span class="px-1.5 py-0.5 bg-blue-100 text-blue-800 text-[9px] font-black uppercase tracking-wider rounded border border-blue-200">
                                                             Pay by Check
+                                                        </span>
+                                                    @elseif($masterBatchAnyPaid)
+                                                        <span class="px-1.5 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider rounded border border-amber-200">
+                                                            ⚠ Partially Paid
+                                                        </span>
+                                                    @else
+                                                        <span class="px-1.5 py-0.5 bg-red-100 text-red-800 text-[9px] font-black uppercase tracking-wider rounded border border-red-200">
+                                                            ⚠ Unpaid
                                                         </span>
                                                     @endif
                                                     <span class="text-[11px] text-slate-400 uppercase tracking-wide font-bold">Submitted: {{ $batchSubmittedDate?->format('M d, Y') ?? 'Unknown' }}</span>
@@ -1005,6 +1021,10 @@
                                                 @elseif($batchOrders->first()?->payment_status === 'not_applicable')
                                                     <span class="px-2 py-0.5 bg-blue-100 text-blue-800 text-[10px] font-bold uppercase tracking-wider rounded-md border border-blue-200">
                                                         📑 Pay by Check / PO
+                                                    </span>
+                                                @else
+                                                    <span class="px-2 py-0.5 bg-red-100 text-red-800 text-[10px] font-bold uppercase tracking-wider rounded-md border border-red-200">
+                                                        ⚠ Unpaid / Pending
                                                     </span>
                                                 @endif
                                                 <span class="text-[11px] text-slate-400 uppercase tracking-wide font-bold">Submitted: {{ $batchSubmittedDate?->format('M d, Y') ?? 'Unknown' }}</span>
@@ -1994,8 +2014,18 @@
                                             @if($store && $store->isTaxExempt())
                                                 <span class="px-2 py-0.5 bg-blue-100 text-blue-800 text-[10px] font-black uppercase tracking-wider rounded border border-blue-200">501(c)(3)</span>
                                             @endif
-                                            @if($store && $store->isCheckPayment())
+                                            @php
+                                                $masterBatchAllPaid = $batchOrders->isNotEmpty() && $batchOrders->every(fn($o) => $o->payment_status === 'paid');
+                                                $masterBatchAnyPaid = $batchOrders->contains(fn($o) => $o->payment_status === 'paid');
+                                            @endphp
+                                            @if($masterBatchAllPaid)
+                                                <span class="px-2 py-0.5 bg-green-100 text-green-800 text-[10px] font-black uppercase tracking-wider rounded border border-green-200">✓ Paid Online</span>
+                                            @elseif($store && $store->isCheckPayment())
                                                 <span class="px-2 py-0.5 bg-blue-100 text-blue-800 text-[10px] font-black uppercase tracking-wider rounded border border-blue-200">Pay by Check</span>
+                                            @elseif($masterBatchAnyPaid)
+                                                <span class="px-2 py-0.5 bg-amber-100 text-amber-800 text-[10px] font-black uppercase tracking-wider rounded border border-amber-200">⚠ Partially Paid</span>
+                                            @else
+                                                <span class="px-2 py-0.5 bg-red-100 text-red-800 text-[10px] font-black uppercase tracking-wider rounded border border-red-200">⚠ Unpaid</span>
                                             @endif
                                             <span class="text-xs text-slate-400 font-bold uppercase">Submitted: {{ $batchSubmittedDate?->format('M d, Y') ?? 'Unknown' }}</span>
                                         </div>
@@ -2419,6 +2449,8 @@
                                                     <span class="px-2.5 py-0.5 bg-green-100 text-green-800 text-[10px] font-bold uppercase tracking-wider rounded-md border border-green-200">✓ Paid Online</span>
                                                 @elseif($batchOrders->first()?->payment_status === 'not_applicable')
                                                     <span class="px-2.5 py-0.5 bg-blue-100 text-blue-800 text-[10px] font-bold uppercase tracking-wider rounded-md border border-blue-200">📑 Pay by Check / PO</span>
+                                                @else
+                                                    <span class="px-2.5 py-0.5 bg-red-100 text-red-800 text-[10px] font-bold uppercase tracking-wider rounded-md border border-red-200">⚠ Unpaid / Pending</span>
                                                 @endif
                                                 <span class="text-xs text-slate-400 font-bold uppercase">Submitted: {{ $batchSubmittedDate?->format('M d, Y') ?? 'Unknown' }}</span>
                                                 <template x-if="modifiedStatuses['{{ $batchId }}']">

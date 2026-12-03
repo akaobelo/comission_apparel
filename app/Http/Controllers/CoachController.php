@@ -342,9 +342,27 @@ class CoachController extends Controller
             return back()->withErrors(['deadline' => 'The deadline must be a time in the future.'])->withInput();
         }
 
-        $store->update(['order_deadline' => $deadline]);
+        $updateData = ['order_deadline' => $deadline];
+
+        if ($store->status === 'submitted_to_admin') {
+            $hasActiveStoreBatch = ParentOrder::where('team_store_id', $store->id)
+                ->whereNotNull('batch_id')
+                ->where('is_archived', false)
+                ->where(function ($q) {
+                    $q->whereNull('order_type')
+                      ->orWhere('order_type', '!=', 'direct');
+                })
+                ->whereNotIn('status', ['Pending', 'Pending Payment', 'Draft'])
+                ->exists();
+
+            if (!$hasActiveStoreBatch) {
+                $updateData['status'] = 'approved';
+            }
+        }
+
+        $store->update($updateData);
         return redirect()->route('coach.dashboard')
-            ->with('success', 'Order deadline updated.');
+            ->with('success', isset($updateData['status']) ? 'Order deadline updated and store reopened for new orders.' : 'Order deadline updated.');
     }
 
     public function submitMasterOrder(Request $request, TeamStore $store)
@@ -369,7 +387,11 @@ class CoachController extends Controller
             $unbatchedOrders = $store->parentOrders()
                 ->whereNull('batch_id')
                 ->where('is_archived', false)
-                ->where('status', '!=', 'Pending Payment');
+                ->where(function ($q) {
+                    $q->whereNull('order_type')
+                      ->orWhere('order_type', '!=', 'direct');
+                })
+                ->whereNotIn('status', ['Pending Payment', 'Draft']);
 
             if ($unbatchedOrders->count() === 0) {
                 return redirect()->route('coach.dashboard')
@@ -423,6 +445,11 @@ class CoachController extends Controller
             $unbatchedOrders = $store->parentOrders()
                 ->whereNull('batch_id')
                 ->where('is_archived', false)
+                ->where(function ($q) {
+                    $q->whereNull('order_type')
+                      ->orWhere('order_type', '!=', 'direct');
+                })
+                ->whereNotIn('status', ['Pending Payment', 'Draft'])
                 ->where('payment_status', 'paid');
 
             if ($unbatchedOrders->count() === 0) {
@@ -466,7 +493,11 @@ class CoachController extends Controller
         $orders = $store->parentOrders()
             ->whereNull('batch_id')
             ->where('is_archived', false)
-            ->where('status', '!=', 'Pending Payment')
+            ->where(function ($q) {
+                $q->whereNull('order_type')
+                  ->orWhere('order_type', '!=', 'direct');
+            })
+            ->whereNotIn('status', ['Pending Payment', 'Draft'])
             ->get();
 
         if ($orders->isEmpty()) {
@@ -1569,9 +1600,10 @@ class CoachController extends Controller
         $preDepositTotal = round($subtotal + $taxAmount, 2);
         $depositApplied = round(min($availableDeposit, $preDepositTotal), 2);
 
-        // Check if Pay by Check is active for this coach (via active store or any store owned by coach)
-        $isCoachCheckPayment = ($activeStore && $activeStore->isCheckPayment()) 
-            || $user->teamStores()->where('payment_mode', 'check')->exists();
+        // Check if Pay by Check is active for this coach's active non-archived store
+        $isCoachCheckPayment = $activeStore
+            ? (!$activeStore->is_archived && $activeStore->isCheckPayment())
+            : $user->teamStores()->where('is_archived', false)->where('payment_mode', 'check')->exists();
 
         if ($isCoachCheckPayment) {
             $runningDeposit = 0.0;
