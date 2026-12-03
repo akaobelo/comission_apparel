@@ -382,6 +382,13 @@ Route::middleware(['auth', SalesRepMiddleware::class])->group(function () {
     Route::get('/rep/ledger/export', [SalesRepController::class, 'exportLedgerCSV'])->name('rep.ledger.export');
     Route::post('/rep/quote/{quoteRequest}/mark-addressed', [SalesRepController::class, 'markInquiryAddressed'])->name('rep.quote.mark-addressed');
     Route::post('/rep/quote/{quoteRequest}/unmark-addressed', [SalesRepController::class, 'unmarkInquiryAddressed'])->name('rep.quote.unmark-addressed');
+
+    // Agent Lead Hub (Manual Lead Entry, Pipeline Status, Comments, Expanded Lead View)
+    Route::post('/rep/inquiries', [SalesRepController::class, 'storeInquiry'])->name('rep.inquiries.store');
+    Route::get('/rep/inquiries/{quoteRequest}', [SalesRepController::class, 'showInquiry'])->name('rep.inquiries.show');
+    Route::post('/rep/inquiries/{quoteRequest}/update', [SalesRepController::class, 'updateInquiry'])->name('rep.inquiries.update');
+    Route::post('/rep/inquiries/{quoteRequest}/lead-status', [SalesRepController::class, 'updateInquiryLeadStatus'])->name('rep.inquiries.lead-status');
+    Route::post('/rep/inquiries/{quoteRequest}/comments', [SalesRepController::class, 'addInquiryComment'])->name('rep.inquiries.comments.store');
 });
 
 // ─── Admin Portal ────────────────────────────────────────────────────────────

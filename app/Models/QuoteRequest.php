@@ -27,6 +27,24 @@ class QuoteRequest extends Model
         'trinidad',
     ];
 
+    public const LEAD_STATUSES = [
+        'New Inquiry',
+        'Contact Attempt #1',
+        'Contact Attempt #2',
+        'Contact Attempt #3',
+        'Profile Created/Store Requested',
+        'Designs Completed',
+        'Designs Approved',
+        'Order Placed',
+        'Referral Obtained',
+    ];
+
+    public const LEAD_TYPES = [
+        'Social Media',
+        'SEO',
+        'Referral',
+    ];
+
     protected $fillable = [
         'first_name',
         'last_name',
@@ -42,6 +60,8 @@ class QuoteRequest extends Model
         'sales_rep',
         'sales_rep_id',
         'status',
+        'lead_status',
+        'lead_entry_date',
         'addressed_by',
         'addressed_at',
         'organization_type',
@@ -58,8 +78,43 @@ class QuoteRequest extends Model
     {
         return [
             'target_delivery_date' => 'date',
+            'lead_entry_date'      => 'date',
             'addressed_at'         => 'datetime',
         ];
+    }
+
+    public function comments()
+    {
+        return $this->hasMany(QuoteRequestComment::class)->latest();
+    }
+
+    public function effectiveLeadStatus(): string
+    {
+        return in_array($this->lead_status, self::LEAD_STATUSES, true)
+            ? $this->lead_status
+            : 'New Inquiry';
+    }
+
+    public static function leadStatusOrder(?string $status): int
+    {
+        $idx = array_search($status ?: 'New Inquiry', self::LEAD_STATUSES, true);
+        return $idx === false ? 0 : $idx;
+    }
+
+    public static function leadStatusBadgeClasses(?string $status): string
+    {
+        return match ($status ?: 'New Inquiry') {
+            'New Inquiry'                     => 'bg-amber-100 text-amber-800 border-amber-200',
+            'Contact Attempt #1'              => 'bg-sky-100 text-sky-800 border-sky-200',
+            'Contact Attempt #2'              => 'bg-blue-100 text-blue-800 border-blue-200',
+            'Contact Attempt #3'              => 'bg-indigo-100 text-indigo-800 border-indigo-200',
+            'Profile Created/Store Requested' => 'bg-violet-100 text-violet-800 border-violet-200',
+            'Designs Completed'               => 'bg-purple-100 text-purple-800 border-purple-200',
+            'Designs Approved'                => 'bg-teal-100 text-teal-800 border-teal-200',
+            'Order Placed'                    => 'bg-emerald-100 text-emerald-800 border-emerald-200',
+            'Referral Obtained'               => 'bg-green-100 text-green-900 border-green-300',
+            default                           => 'bg-slate-100 text-slate-700 border-slate-200',
+        };
     }
 
     public function salesRepUser()

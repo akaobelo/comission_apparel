@@ -149,9 +149,12 @@ class SalesRepController extends Controller
         $orders = $activeOrders;
 
         $fullName = trim("{$user->first_name} {$user->last_name}");
-        $assignedInquiries = \App\Models\QuoteRequest::where('sales_rep_id', $user->id)
-            ->when(!empty($fullName), function($q) use ($fullName) {
-                $q->orWhere('sales_rep', $fullName);
+        $assignedInquiries = \App\Models\QuoteRequest::with(['comments.user'])
+            ->where(function ($q) use ($user, $fullName) {
+                $q->where('sales_rep_id', $user->id);
+                if (!empty($fullName)) {
+                    $q->orWhere('sales_rep', $fullName);
+                }
             })
             ->latest()
             ->get();
@@ -446,17 +449,238 @@ class SalesRepController extends Controller
         return response()->stream($callback, 200, $headers);
     }
 
+    protected function authorizeInquiryAccess(User $user, \App\Models\QuoteRequest $quoteRequest): void
+    {
+        if ($user->isAdmin()) {
+            return;
+        }
+
+        $fullName = trim("{$user->first_name} {$user->last_name}");
+        if ($quoteRequest->sales_rep_id !== $user->id && ($fullName === '' || $quoteRequest->sales_rep !== $fullName)) {
+            abort(403, 'Unauthorized inquiry.');
+        }
+    }
+
+    /**
+     * Create a new manual lead entered by the sales rep.
+     */
+    public function storeInquiry(Request $request)
+    {
+        $user = $request->user();
+        $fullRepName = trim("{$user->first_name} {$user->last_name}");
+
+        $validated = $request->validate([
+            'name'                 => ['required', 'string', 'max:255'],
+            'organization_name'    => ['nullable', 'string', 'max:255'],
+            'position_title'       => ['nullable', 'string', 'max:255'],
+            'email'                => ['nullable', 'email', 'max:255'],
+            'phone'                => ['nullable', 'string', 'max:30'],
+            'apparel_category'     => ['required', 'string', 'max:100'],
+            'lead_entry_date'      => ['nullable', 'date'],
+            'lead_source'          => ['required', 'in:Social Media,SEO,Referral'],
+            'estimated_quantity'   => ['nullable', 'string', 'max:100'],
+            'package_type'         => ['nullable', 'string', 'max:100'],
+            'target_delivery_date' => ['nullable', 'date'],
+            'design_vision'        => ['nullable', 'string', 'max:5000'],
+        ]);
+
+        $nameParts = preg_split('/\s+/', trim($validated['name']), 2);
+        $firstName = $nameParts[0] ?? trim($validated['name']);
+        $lastName = $nameParts[1] ?? '';
+
+        $rawQty = trim((string) ($validated['estimated_quantity'] ?? ''));
+        $numericQty = 0;
+        if ($rawQty !== '' && preg_match('/\d+/', $rawQty, $m)) {
+            $numericQty = (int) $m[0];
+        }
+
+        \App\Models\QuoteRequest::create([
+            'first_name'           => $firstName,
+            'last_name'            => $lastName,
+            'organization_name'    => trim((string) ($validated['organization_name'] ?? '')) ?: trim($validated['name']),
+            'position_title'       => trim((string) ($validated['position_title'] ?? '')),
+            'email'                => trim((string) ($validated['email'] ?? '')),
+            'phone'                => trim((string) ($validated['phone'] ?? '')),
+            'apparel_category'     => trim($validated['apparel_category']),
+            'estimated_quantity'   => $numericQty,
+            'raw_quantity'         => $rawQty !== '' ? $rawQty : null,
+            'package_type'         => trim((string) ($validated['package_type'] ?? '')) ?: 'full_program_bundle',
+            'target_delivery_date' => $validated['target_delivery_date'] ?? null,
+            'design_vision'        => $validated['design_vision'] ?? null,
+            'lead_source'          => $validated['lead_source'],
+            'lead_entry_date'      => $validated['lead_entry_date'] ?? now()->toDateString(),
+            'lead_status'          => 'New Inquiry',
+            'status'               => 'new',
+            'sales_rep_id'         => $user->id,
+            'sales_rep'            => $fullRepName ?: $user->email,
+        ]);
+
+        return redirect()->route('rep.dashboard', ['tab' => 'inquiries'])
+            ->with('success', 'New lead added to your Assigned Leads & Quotes.');
+    }
+
+    /**
+     * Update a lead's pipeline status (AJAX or form submit).
+     */
+    public function updateInquiryLeadStatus(Request $request, \App\Models\QuoteRequest $quoteRequest)
+    {
+        $user = $request->user();
+        $this->authorizeInquiryAccess($user, $quoteRequest);
+
+        $validated = $request->validate([
+            'lead_status' => ['required', \Illuminate\Validation\Rule::in(\App\Models\QuoteRequest::LEAD_STATUSES)],
+        ]);
+
+        $newStatus = $validated['lead_status'];
+        $updateData = ['lead_status' => $newStatus];
+
+        $fullRepName = trim("{$user->first_name} {$user->last_name}");
+        if ($newStatus !== 'New Inquiry' && ($quoteRequest->status === 'new' || !$quoteRequest->status)) {
+            $updateData['status'] = 'addressed';
+            $updateData['addressed_by'] = $fullRepName ?: $user->email;
+            $updateData['addressed_at'] = now();
+        }
+
+        $quoteRequest->update($updateData);
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'success'       => true,
+                'lead_status'   => $newStatus,
+                'status_order'  => \App\Models\QuoteRequest::leadStatusOrder($newStatus),
+                'badge_classes' => \App\Models\QuoteRequest::leadStatusBadgeClasses($newStatus),
+                'message'       => "Lead status updated to {$newStatus}.",
+            ]);
+        }
+
+        return back()->with('success', "Lead status updated to {$newStatus}.");
+    }
+
+    /**
+     * Add a follow-up comment/note to a lead.
+     */
+    public function addInquiryComment(Request $request, \App\Models\QuoteRequest $quoteRequest)
+    {
+        $user = $request->user();
+        $this->authorizeInquiryAccess($user, $quoteRequest);
+
+        $validated = $request->validate([
+            'body' => ['required', 'string', 'max:3000'],
+        ]);
+
+        $comment = $quoteRequest->comments()->create([
+            'user_id' => $user->id,
+            'body'    => trim($validated['body']),
+        ]);
+
+        $comment->load('user');
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'comment' => [
+                    'id'         => $comment->id,
+                    'body'       => $comment->body,
+                    'author'     => $comment->user ? trim("{$comment->user->first_name} {$comment->user->last_name}") ?: $comment->user->email : 'Agent',
+                    'created_at' => $comment->created_at->format('M d, Y g:i A'),
+                    'diff'       => $comment->created_at->diffForHumans(),
+                ],
+            ]);
+        }
+
+        return back()->with('success', 'Note added to lead.');
+    }
+
+    /**
+     * Dedicated "Expand Lead" full-page view & editor.
+     */
+    public function showInquiry(Request $request, \App\Models\QuoteRequest $quoteRequest)
+    {
+        $this->authorizeInquiryAccess($request->user(), $quoteRequest);
+
+        $quoteRequest->load(['comments.user', 'salesRepUser']);
+
+        $lead = $quoteRequest;
+        $leadStatuses = \App\Models\QuoteRequest::LEAD_STATUSES;
+        $leadTypes = \App\Models\QuoteRequest::LEAD_TYPES;
+        $availableSports = config('sports.categories') ?? [];
+
+        return view('rep.lead_show', compact('lead', 'leadStatuses', 'leadTypes', 'availableSports'));
+    }
+
+    /**
+     * Save edits made on the "Expand Lead" page.
+     */
+    public function updateInquiry(Request $request, \App\Models\QuoteRequest $quoteRequest)
+    {
+        $user = $request->user();
+        $this->authorizeInquiryAccess($user, $quoteRequest);
+
+        $validated = $request->validate([
+            'name'                 => ['required', 'string', 'max:255'],
+            'organization_name'    => ['nullable', 'string', 'max:255'],
+            'position_title'       => ['nullable', 'string', 'max:255'],
+            'email'                => ['nullable', 'email', 'max:255'],
+            'phone'                => ['nullable', 'string', 'max:30'],
+            'apparel_category'     => ['required', 'string', 'max:100'],
+            'lead_entry_date'      => ['nullable', 'date'],
+            'lead_source'          => ['nullable', 'string', 'max:100'],
+            'lead_status'          => ['required', \Illuminate\Validation\Rule::in(\App\Models\QuoteRequest::LEAD_STATUSES)],
+            'estimated_quantity'   => ['nullable', 'string', 'max:100'],
+            'package_type'         => ['nullable', 'string', 'max:100'],
+            'target_delivery_date' => ['nullable', 'date'],
+            'design_vision'        => ['nullable', 'string', 'max:5000'],
+        ]);
+
+        $nameParts = preg_split('/\s+/', trim($validated['name']), 2);
+        $firstName = $nameParts[0] ?? trim($validated['name']);
+        $lastName = $nameParts[1] ?? '';
+
+        $rawQty = trim((string) ($validated['estimated_quantity'] ?? ''));
+        $numericQty = 0;
+        if ($rawQty !== '' && preg_match('/\d+/', $rawQty, $m)) {
+            $numericQty = (int) $m[0];
+        }
+
+        $updateData = [
+            'first_name'           => $firstName,
+            'last_name'            => $lastName,
+            'organization_name'    => trim((string) ($validated['organization_name'] ?? '')) ?: trim($validated['name']),
+            'position_title'       => trim((string) ($validated['position_title'] ?? '')),
+            'email'                => trim((string) ($validated['email'] ?? '')),
+            'phone'                => trim((string) ($validated['phone'] ?? '')),
+            'apparel_category'     => trim($validated['apparel_category']),
+            'lead_entry_date'      => $validated['lead_entry_date'] ?? $quoteRequest->lead_entry_date,
+            'lead_source'          => trim((string) ($validated['lead_source'] ?? '')) ?: $quoteRequest->lead_source,
+            'lead_status'          => $validated['lead_status'],
+            'estimated_quantity'   => $numericQty,
+            'raw_quantity'         => $rawQty !== '' ? $rawQty : null,
+            'package_type'         => trim((string) ($validated['package_type'] ?? '')) ?: 'full_program_bundle',
+            'target_delivery_date' => $validated['target_delivery_date'] ?? null,
+            'design_vision'        => $validated['design_vision'] ?? null,
+        ];
+
+        $fullRepName = trim("{$user->first_name} {$user->last_name}");
+        if ($validated['lead_status'] !== 'New Inquiry' && ($quoteRequest->status === 'new' || !$quoteRequest->status)) {
+            $updateData['status'] = 'addressed';
+            $updateData['addressed_by'] = $fullRepName ?: $user->email;
+            $updateData['addressed_at'] = now();
+        }
+
+        $quoteRequest->update($updateData);
+
+        return redirect()->route('rep.inquiries.show', $quoteRequest)
+            ->with('success', 'Lead details saved successfully.');
+    }
+
     /**
      * Mark an assigned quote inquiry as addressed.
      */
     public function markInquiryAddressed(Request $request, \App\Models\QuoteRequest $quoteRequest)
     {
         $user = $request->user();
+        $this->authorizeInquiryAccess($user, $quoteRequest);
         $fullName = trim("{$user->first_name} {$user->last_name}");
-
-        if ($quoteRequest->sales_rep_id !== $user->id && $quoteRequest->sales_rep !== $fullName) {
-            abort(403, 'Unauthorized inquiry.');
-        }
 
         $quoteRequest->update([
             'status'       => 'addressed',
@@ -473,11 +697,7 @@ class SalesRepController extends Controller
     public function unmarkInquiryAddressed(Request $request, \App\Models\QuoteRequest $quoteRequest)
     {
         $user = $request->user();
-        $fullName = trim("{$user->first_name} {$user->last_name}");
-
-        if ($quoteRequest->sales_rep_id !== $user->id && $quoteRequest->sales_rep !== $fullName) {
-            abort(403, 'Unauthorized inquiry.');
-        }
+        $this->authorizeInquiryAccess($user, $quoteRequest);
 
         $quoteRequest->update([
             'status'       => 'new',

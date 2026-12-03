@@ -506,101 +506,446 @@
         </div>
     </div>
 
-    <!-- TAB: ASSIGNED INQUIRIES & LEADS -->
-    <div x-show="activeTab === 'inquiries'" class="space-y-6" style="display: none;">
+    <!-- TAB: ASSIGNED INQUIRIES & LEADS (AGENT LEAD HUB) -->
+    @php
+        $leadStatuses = \App\Models\QuoteRequest::LEAD_STATUSES;
+        $leadTypes = \App\Models\QuoteRequest::LEAD_TYPES;
+        $leadsPayload = $assignedInquiries->map(function ($lead) {
+            $effStatus = $lead->effectiveLeadStatus();
+            $leadMeta = $lead->campaignBadgeMeta();
+            $entryDate = $lead->lead_entry_date ?: $lead->created_at;
+            return [
+                'id'                   => $lead->id,
+                'organization_name'    => $lead->organization_name ?: trim("{$lead->first_name} {$lead->last_name}"),
+                'contact_name'         => trim("{$lead->first_name} {$lead->last_name}"),
+                'position_title'       => $lead->position_title ?? '',
+                'organization_type'    => $lead->organization_type ?? '',
+                'email'                => $lead->email ?? '',
+                'phone'                => $lead->phone ?? '',
+                'apparel_category'     => $lead->apparel_category ?? '',
+                'estimated_quantity'   => (string) ($lead->raw_quantity ?: $lead->estimated_quantity ?: '—'),
+                'package_type'         => str_replace('_', ' ', (string) ($lead->package_type ?: '—')),
+                'target_delivery_date' => $lead->target_delivery_date?->format('M d, Y') ?? 'Not provided',
+                'design_vision'        => $lead->design_vision ?? '',
+                'lead_source'          => $lead->lead_source ?? '',
+                'lead_status'          => $effStatus,
+                'status_order'         => \App\Models\QuoteRequest::leadStatusOrder($effStatus),
+                'badge_classes'        => \App\Models\QuoteRequest::leadStatusBadgeClasses($effStatus),
+                'campaign_show_badge'  => $leadMeta['show_badge'],
+                'campaign_label'       => $leadMeta['label'],
+                'campaign_classes'     => $leadMeta['badge_classes'],
+                'entry_date_display'   => $entryDate ? $entryDate->format('M d, Y') : '',
+                'entry_date_ts'        => $entryDate ? $entryDate->timestamp : 0,
+                'created_diff'         => $lead->created_at ? $lead->created_at->diffForHumans() : '',
+                'show_url'             => route('rep.inquiries.show', $lead),
+                'status_url'           => route('rep.inquiries.lead-status', $lead),
+                'comment_url'          => route('rep.inquiries.comments.store', $lead),
+                'comments_open'        => false,
+                'new_comment'          => '',
+                'posting_comment'      => false,
+                'saving_status'        => false,
+                'status_saved_msg'     => '',
+                'comments'             => $lead->comments->map(fn ($c) => [
+                    'id'         => $c->id,
+                    'body'       => $c->body,
+                    'author'     => $c->user ? (trim("{$c->user->first_name} {$c->user->last_name}") ?: $c->user->email) : 'Agent',
+                    'created_at' => $c->created_at->format('M d, Y g:i A'),
+                    'diff'       => $c->created_at->diffForHumans(),
+                ])->values()->all(),
+            ];
+        })->values()->all();
+    @endphp
+    <div x-show="activeTab === 'inquiries'" class="space-y-6" style="display: none;"
+         x-data="{
+            leads: @js($leadsPayload),
+            statuses: @js($leadStatuses),
+            statusFilter: 'all',
+            sortMode: 'status_asc',
+            searchQuery: '',
+            addLeadModalOpen: {{ $errors->any() && old('_lead_modal') ? 'true' : 'false' }},
+            statusCount(st) {
+                if (st === 'all') return this.leads.length;
+                return this.leads.filter(l => l.lead_status === st).length;
+            },
+            get filteredLeads() {
+                const q = this.searchQuery.trim().toLowerCase();
+                let list = this.leads.filter(l => {
+                    if (this.statusFilter !== 'all' && l.lead_status !== this.statusFilter) return false;
+                    if (!q) return true;
+                    const haystack = [
+                        l.organization_name,
+                        l.contact_name,
+                        l.email,
+                        l.phone,
+                        l.apparel_category,
+                        l.lead_source,
+                        l.lead_status,
+                        l.design_vision,
+                        ...l.comments.map(c => c.body)
+                    ].join(' ').toLowerCase();
+                    return haystack.includes(q);
+                });
+                list = [...list];
+                if (this.sortMode === 'status_asc') {
+                    list.sort((a, b) => (a.status_order - b.status_order) || (b.entry_date_ts - a.entry_date_ts));
+                } else if (this.sortMode === 'status_desc') {
+                    list.sort((a, b) => (b.status_order - a.status_order) || (b.entry_date_ts - a.entry_date_ts));
+                } else if (this.sortMode === 'newest') {
+                    list.sort((a, b) => b.entry_date_ts - a.entry_date_ts);
+                } else if (this.sortMode === 'oldest') {
+                    list.sort((a, b) => a.entry_date_ts - b.entry_date_ts);
+                }
+                return list;
+            },
+            async updateLeadStatus(lead, newStatus) {
+                lead.saving_status = true;
+                lead.status_saved_msg = '';
+                try {
+                    const res = await fetch(lead.status_url, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                        },
+                        body: JSON.stringify({ lead_status: newStatus })
+                    });
+                    const data = await res.json();
+                    if (res.ok && data.success) {
+                        lead.lead_status = data.lead_status;
+                        lead.status_order = data.status_order;
+                        lead.badge_classes = data.badge_classes;
+                        lead.status_saved_msg = '✓ Saved';
+                        setTimeout(() => { lead.status_saved_msg = ''; }, 2500);
+                    }
+                } catch (e) {
+                    console.error(e);
+                } finally {
+                    lead.saving_status = false;
+                }
+            },
+            async postComment(lead) {
+                const body = (lead.new_comment || '').trim();
+                if (!body || lead.posting_comment) return;
+                lead.posting_comment = true;
+                try {
+                    const res = await fetch(lead.comment_url, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                        },
+                        body: JSON.stringify({ body })
+                    });
+                    const data = await res.json();
+                    if (res.ok && data.success && data.comment) {
+                        lead.comments.unshift(data.comment);
+                        lead.new_comment = '';
+                        lead.comments_open = true;
+                    }
+                } catch (e) {
+                    console.error(e);
+                } finally {
+                    lead.posting_comment = false;
+                }
+            }
+         }">
         <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-            <div class="px-6 py-4 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            {{-- Header --}}
+            <div class="px-6 py-4 border-b border-slate-200 bg-slate-50 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
                     <h3 class="text-sm font-black uppercase tracking-wider text-slate-900 flex items-center gap-2">
                         <svg class="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg>
-                        Assigned Leads & Quote Inquiries ({{ $assignedInquiries->count() }})
+                        Assigned Leads &amp; Quote Inquiries (<span x-text="leads.length">{{ $assignedInquiries->count() }}</span>)
                     </h3>
-                    <p class="text-xs text-slate-500 mt-0.5">Leads submitted from the website that are assigned to your book of business.</p>
+                    <p class="text-xs text-slate-500 mt-0.5">Manage website inquiries and manually added campaign or referral leads from first contact through order placement.</p>
+                </div>
+                <div class="flex items-center gap-2.5 flex-wrap">
+                    <button type="button" @click="addLeadModalOpen = true" class="inline-flex items-center gap-2 px-4 py-2 bg-secondary hover:bg-[#a11825] text-white text-xs font-black uppercase tracking-wider rounded-lg shadow-sm transition-colors cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"/></svg>
+                        Add A New Lead
+                    </button>
                 </div>
             </div>
 
-            @if($assignedInquiries->isEmpty())
-                <div class="p-12 text-center text-slate-400 text-sm">
-                    No quote inquiries or leads currently assigned to you. When new leads are routed to you by the team, they will appear here.
+            {{-- Filter Pills + Sort & Search Toolbar --}}
+            <div class="px-6 py-3.5 border-b border-slate-200 bg-white space-y-3">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div class="relative flex-1 max-w-md">
+                        <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                        <input type="text" x-model="searchQuery" placeholder="Search leads by name, team, sport, source, or notes..." class="w-full bg-slate-50 border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                    </div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <label class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Sort By:</label>
+                        <select x-model="sortMode" class="bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-800 focus:border-primary focus:ring-1 focus:ring-primary outline-none cursor-pointer">
+                            <option value="status_asc">Lead Status (New Inquiry → Referral Obtained)</option>
+                            <option value="status_desc">Lead Status (Referral Obtained → New Inquiry)</option>
+                            <option value="newest">Lead Entry Date (Newest First)</option>
+                            <option value="oldest">Lead Entry Date (Oldest First)</option>
+                        </select>
+                    </div>
                 </div>
-            @else
-                <div class="divide-y divide-slate-100">
-                    @foreach($assignedInquiries as $lead)
-                    <div class="p-6 hover:bg-slate-50/60 transition-colors">
+
+                {{-- Status Filter Pills --}}
+                <div class="flex items-center gap-1.5 flex-wrap pt-1">
+                    <button type="button" @click="statusFilter = 'all'"
+                            class="px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer"
+                            :class="statusFilter === 'all' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'">
+                        All (<span x-text="statusCount('all')"></span>)
+                    </button>
+                    <template x-for="st in statuses" :key="st">
+                        <button type="button" @click="statusFilter = st"
+                                class="px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer"
+                                :class="statusFilter === st ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'">
+                            <span x-text="st"></span> (<span x-text="statusCount(st)"></span>)
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            {{-- Leads List --}}
+            <template x-if="filteredLeads.length === 0">
+                <div class="p-12 text-center text-slate-400 text-sm">
+                    <p x-show="leads.length === 0">No quote inquiries or leads currently assigned to you. Click <strong>Add A New Lead</strong> above to enter a campaign or referral lead.</p>
+                    <p x-show="leads.length > 0">No leads match your current status filter or search query.</p>
+                </div>
+            </template>
+
+            <div class="divide-y divide-slate-200" x-show="filteredLeads.length > 0">
+                <template x-for="lead in filteredLeads" :key="lead.id">
+                    <div class="p-6 hover:bg-slate-50/50 transition-colors">
                         <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
+                            {{-- Left: Lead Details --}}
                             <div class="min-w-0 flex-1">
-                                <div class="flex items-center gap-2.5 flex-wrap">
-                                    <span class="font-black text-slate-900 text-base">{{ $lead->organization_name }}</span>
-                                    <span class="px-2.5 py-0.5 bg-slate-100 text-slate-700 text-xs font-semibold rounded-md border border-slate-200">{{ $lead->apparel_category }}</span>
-                                    @php $leadMeta = $lead->campaignBadgeMeta(); @endphp
-                                    @if($leadMeta['show_badge'])
-                                        <span class="px-2 py-0.5 {{ $leadMeta['badge_classes'] }} text-[10px] font-black uppercase rounded-md border">{{ $leadMeta['label'] }}</span>
-                                    @endif
-                                    @if($lead->status === 'new' || !$lead->status)
-                                        <span class="px-2 py-0.5 bg-amber-100 text-amber-800 text-[10px] font-black uppercase rounded-md border border-amber-200">New Inquiry</span>
-                                    @else
-                                        <span class="px-2 py-0.5 bg-green-100 text-green-800 text-[10px] font-black uppercase rounded-md border border-green-200">Addressed</span>
-                                        @if($lead->addressed_by)
-                                            <span class="text-xs text-slate-500 font-medium">by <strong class="text-slate-800">{{ $lead->addressed_by }}</strong>@if($lead->addressed_at) · {{ $lead->addressed_at->diffForHumans() }}@endif</span>
-                                        @endif
-                                    @endif
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <a :href="lead.show_url" class="font-black text-slate-900 text-base hover:text-primary transition-colors" x-text="lead.organization_name"></a>
+                                    <span x-show="lead.apparel_category" class="px-2.5 py-0.5 bg-slate-100 text-slate-700 text-xs font-semibold rounded-md border border-slate-200" x-text="lead.apparel_category"></span>
+                                    <span x-show="lead.lead_source" class="px-2 py-0.5 bg-indigo-50 text-indigo-700 text-[10px] font-black uppercase rounded-md border border-indigo-200" x-text="lead.lead_source"></span>
+                                    <span x-show="lead.campaign_show_badge" class="px-2 py-0.5 text-[10px] font-black uppercase rounded-md border" :class="lead.campaign_classes" x-text="lead.campaign_label"></span>
+                                    <span class="px-2 py-0.5 text-[10px] font-black uppercase rounded-md border" :class="lead.badge_classes" x-text="lead.lead_status"></span>
                                 </div>
+
                                 <div class="text-xs text-slate-600 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
                                     <div>
-                                        <span class="font-bold text-slate-800">{{ $lead->first_name }} {{ $lead->last_name }}</span> · {{ $lead->position_title }}
-                                        @if($lead->organization_type) <span class="text-slate-500">({{ $lead->organization_type }})</span> @endif
+                                        <span class="font-bold text-slate-800" x-text="lead.contact_name"></span>
+                                        <template x-if="lead.position_title"><span> · <span x-text="lead.position_title"></span></span></template>
+                                        <template x-if="lead.organization_type"><span class="text-slate-500"> (<span x-text="lead.organization_type"></span>)</span></template>
                                     </div>
-                                    <a href="mailto:{{ $lead->email }}" class="text-blue-600 hover:underline">✉ {{ $lead->email }}</a>
-                                    <a href="tel:{{ $lead->phone }}" class="text-slate-700 hover:text-black">📞 {{ $lead->phone }}</a>
+                                    <a x-show="lead.email" :href="'mailto:' + lead.email" class="text-blue-600 hover:underline">✉ <span x-text="lead.email"></span></a>
+                                    <a x-show="lead.phone" :href="'tel:' + lead.phone" class="text-slate-700 hover:text-black">📞 <span x-text="lead.phone"></span></a>
                                 </div>
-                                <div class="mt-3.5 grid grid-cols-2 sm:grid-cols-3 gap-3 max-w-2xl">
+
+                                <div class="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-3xl">
+                                    <div class="bg-slate-50 rounded-lg p-2.5 border border-slate-200">
+                                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Lead Entry Date</div>
+                                        <div class="text-xs font-black text-slate-900 mt-0.5" x-text="lead.entry_date_display || '—'"></div>
+                                    </div>
                                     <div class="bg-slate-50 rounded-lg p-2.5 border border-slate-200">
                                         <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Estimated Qty</div>
-                                        <div class="text-sm font-black text-slate-900">{{ $lead->raw_quantity ?: $lead->estimated_quantity }}</div>
+                                        <div class="text-xs font-black text-slate-900 mt-0.5" x-text="lead.estimated_quantity"></div>
                                     </div>
                                     <div class="bg-slate-50 rounded-lg p-2.5 border border-slate-200">
                                         <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Package</div>
-                                        <div class="text-sm font-black text-primary uppercase truncate">{{ str_replace('_', ' ', $lead->package_type) }}</div>
+                                        <div class="text-xs font-black text-primary uppercase truncate mt-0.5" x-text="lead.package_type"></div>
                                     </div>
                                     <div class="bg-slate-50 rounded-lg p-2.5 border border-slate-200">
                                         <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Target Date</div>
-                                        <div class="text-sm font-black text-slate-900">{{ $lead->target_delivery_date?->format('M d, Y') ?? 'Not provided' }}</div>
+                                        <div class="text-xs font-black text-slate-900 mt-0.5" x-text="lead.target_delivery_date"></div>
                                     </div>
                                 </div>
-                                @if($lead->design_vision)
+
+                                <template x-if="lead.design_vision">
                                     <div class="mt-3.5 p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed max-w-3xl">
-                                        <span class="font-bold uppercase tracking-wider text-[10px] text-slate-500 block mb-1">Design Vision & Notes:</span>
-                                        {{ $lead->design_vision }}
+                                        <span class="font-bold uppercase tracking-wider text-[10px] text-slate-500 block mb-1">Design Vision &amp; Notes:</span>
+                                        <span x-text="lead.design_vision"></span>
                                     </div>
-                                @endif
+                                </template>
                             </div>
-                            <div class="flex flex-col items-end gap-2 flex-shrink-0">
-                                <span class="text-xs text-slate-400 font-medium">{{ $lead->created_at->format('M d, Y') }} ({{ $lead->created_at->diffForHumans() }})</span>
-                                <div class="flex items-center gap-2 mt-2">
-                                    @if($lead->status === 'new' || !$lead->status)
-                                    <form action="{{ route('rep.quote.mark-addressed', $lead) }}" method="POST" onsubmit="return confirm('Mark this inquiry as addressed?')">
-                                        @csrf
-                                        <button type="submit" class="flex items-center gap-1.5 px-3 py-1.5 bg-green-50 text-green-700 hover:bg-green-100 hover:text-green-800 border border-green-200 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors shadow-sm">
-                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
-                                            Mark Addressed
-                                        </button>
-                                    </form>
-                                    @else
-                                    <form action="{{ route('rep.quote.unmark-addressed', $lead) }}" method="POST" onsubmit="return confirm('Revert this inquiry back to New?')">
-                                        @csrf
-                                        <button type="submit" class="flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800 border border-amber-200 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors shadow-sm" title="Revert to New">
-                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M3 10h10a5 5 0 015 5v2m0 0l-3-3m3 3l3-3M3 10l3-3m-3 3l3 3"/></svg>
-                                            Revert to New
-                                        </button>
-                                    </form>
-                                    @endif
+
+                            {{-- Right: Lead Status Dropdown + Expand Lead Button --}}
+                            <div class="flex flex-col items-stretch lg:items-end gap-2.5 flex-shrink-0 lg:w-64">
+                                <span class="text-[11px] text-slate-400 font-medium lg:text-right">
+                                    <span x-text="lead.entry_date_display"></span>
+                                    <template x-if="lead.created_diff"><span> (<span x-text="lead.created_diff"></span>)</span></template>
+                                </span>
+
+                                <div class="w-full bg-white border border-slate-200 rounded-lg p-2.5 shadow-2xs">
+                                    <div class="flex items-center justify-between mb-1">
+                                        <label class="text-[10px] font-black uppercase tracking-wider text-slate-500">Lead Status</label>
+                                        <span x-show="lead.saving_status" class="text-[10px] font-bold text-amber-600">Saving...</span>
+                                        <span x-show="lead.status_saved_msg" class="text-[10px] font-bold text-emerald-600" x-text="lead.status_saved_msg"></span>
+                                    </div>
+                                    <select :value="lead.lead_status"
+                                            @change="updateLeadStatus(lead, $event.target.value)"
+                                            :disabled="lead.saving_status"
+                                            class="w-full text-xs font-bold text-slate-800 bg-slate-50 border border-slate-300 rounded-md px-2.5 py-1.5 focus:bg-white focus:border-primary focus:ring-1 focus:ring-primary outline-none cursor-pointer">
+                                        <template x-for="st in statuses" :key="st">
+                                            <option :value="st" :selected="lead.lead_status === st" x-text="st"></option>
+                                        </template>
+                                    </select>
+                                </div>
+
+                                <a :href="lead.show_url" class="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black uppercase tracking-wider rounded-lg transition-colors shadow-sm">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                    Expand Lead
+                                </a>
+                            </div>
+                        </div>
+
+                        {{-- Inline Comments / Follow-up Notes Section --}}
+                        <div class="mt-4 pt-3.5 border-t border-slate-100">
+                            <div class="flex items-center justify-between gap-2">
+                                <button type="button" @click="lead.comments_open = !lead.comments_open" class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 hover:text-primary transition-colors cursor-pointer">
+                                    <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z"/></svg>
+                                    <span>Comments &amp; Follow-up Notes (<span x-text="lead.comments.length"></span>)</span>
+                                    <svg class="w-3.5 h-3.5 text-slate-400 transition-transform" :class="lead.comments_open ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                                </button>
+                                <template x-if="!lead.comments_open && lead.comments.length > 0">
+                                    <span class="text-[11px] text-slate-400 truncate max-w-md">
+                                        Latest: <span class="text-slate-600 font-medium" x-text="lead.comments[0].body"></span>
+                                    </span>
+                                </template>
+                            </div>
+
+                            <div x-show="lead.comments_open" x-cloak class="mt-3 space-y-3">
+                                <form @submit.prevent="postComment(lead)" class="flex flex-col sm:flex-row gap-2">
+                                    <input type="text" x-model="lead.new_comment" placeholder="Add a follow-up note (e.g. Left voicemail, sent mockup, follow up Friday)..." class="flex-1 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                                    <button type="submit" :disabled="lead.posting_comment || !lead.new_comment.trim()" class="px-4 py-2 bg-primary hover:bg-primary/90 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-wider rounded-lg transition-colors cursor-pointer whitespace-nowrap">
+                                        <span x-text="lead.posting_comment ? 'Saving...' : 'Add Note'"></span>
+                                    </button>
+                                </form>
+
+                                <template x-if="lead.comments.length === 0">
+                                    <p class="text-xs text-slate-400 italic">No notes yet. Add a comment above to track where you left off.</p>
+                                </template>
+
+                                <div class="space-y-2 max-h-56 overflow-y-auto pr-1" x-show="lead.comments.length > 0">
+                                    <template x-for="comment in lead.comments" :key="comment.id">
+                                        <div class="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs">
+                                            <div class="flex items-center justify-between gap-2 mb-1">
+                                                <span class="font-bold text-slate-800" x-text="comment.author"></span>
+                                                <span class="text-[10px] text-slate-400 font-medium" x-text="comment.created_at + ' (' + comment.diff + ')'"></span>
+                                            </div>
+                                            <p class="text-slate-700 whitespace-pre-line" x-text="comment.body"></p>
+                                        </div>
+                                    </template>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    @endforeach
+                </template>
+            </div>
+        </div>
+
+        {{-- ADD A NEW LEAD MODAL --}}
+        <div x-show="addLeadModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4" @keydown.escape.window="addLeadModalOpen = false">
+            <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] overflow-y-auto" @click.away="addLeadModalOpen = false">
+                <div class="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between sticky top-0 z-10">
+                    <div>
+                        <h3 class="text-base font-black uppercase tracking-tight text-slate-900">Add A New Lead</h3>
+                        <p class="text-xs text-slate-500 mt-0.5">Manually log a lead from Social Media, SEO, or a Referral. Status automatically starts as <strong>New Inquiry</strong>.</p>
+                    </div>
+                    <button type="button" @click="addLeadModalOpen = false" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
                 </div>
-            @endif
+
+                <form action="{{ route('rep.inquiries.store') }}" method="POST" class="p-6 space-y-4">
+                    @csrf
+                    <input type="hidden" name="_lead_modal" value="1">
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Name <span class="text-red-500">*</span></label>
+                            <input type="text" name="name" value="{{ old('name') }}" required placeholder="e.g. Coach Marcus Hill" class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Team / Organization <span class="text-slate-400 font-normal">(Optional)</span></label>
+                            <input type="text" name="organization_name" value="{{ old('organization_name') }}" placeholder="e.g. Metro Track Club" class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Sport / Category <span class="text-red-500">*</span></label>
+                            <input type="text" name="apparel_category" list="rep-lead-sports-list" value="{{ old('apparel_category') }}" required placeholder="e.g. Track & Field" class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                            <datalist id="rep-lead-sports-list">
+                                @foreach($availableSports as $sportOption)
+                                    <option value="{{ $sportOption }}">
+                                @endforeach
+                                <option value="Track & Field">
+                                <option value="Basketball">
+                                <option value="Football">
+                                <option value="Baseball">
+                                <option value="Softball">
+                                <option value="Soccer">
+                                <option value="Volleyball">
+                                <option value="Cheerleading">
+                            </datalist>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Lead Entry Date</label>
+                            <input type="date" name="lead_entry_date" value="{{ old('lead_entry_date', now()->format('Y-m-d')) }}" class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Lead Type <span class="text-red-500">*</span></label>
+                            <select name="lead_source" required class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                                @foreach($leadTypes as $lt)
+                                    <option value="{{ $lt }}" {{ old('lead_source') === $lt ? 'selected' : '' }}>{{ $lt }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Email <span class="text-slate-400 font-normal">(Optional)</span></label>
+                            <input type="email" name="email" value="{{ old('email') }}" placeholder="coach@team.com" class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Phone <span class="text-slate-400 font-normal">(Optional)</span></label>
+                            <input type="text" name="phone" value="{{ old('phone') }}" placeholder="(555) 123-4567" class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Estimated QTY</label>
+                            <input type="text" name="estimated_quantity" value="{{ old('estimated_quantity') }}" placeholder="e.g. 25 or 20-30" class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Package Type</label>
+                            <select name="package_type" class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                                <option value="full_program_bundle" {{ old('package_type') === 'full_program_bundle' ? 'selected' : '' }}>Full Program Bundle</option>
+                                <option value="package_a" {{ old('package_type') === 'package_a' ? 'selected' : '' }}>Package A</option>
+                                <option value="package_b" {{ old('package_type') === 'package_b' ? 'selected' : '' }}>Package B</option>
+                                <option value="package_c" {{ old('package_type') === 'package_c' ? 'selected' : '' }}>Package C</option>
+                                <option value="free_3d_mockup" {{ old('package_type') === 'free_3d_mockup' ? 'selected' : '' }}>Free 3D Mockup</option>
+                                <option value="individual" {{ old('package_type') === 'individual' ? 'selected' : '' }}>Individual / Custom</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Target Date</label>
+                            <input type="date" name="target_delivery_date" value="{{ old('target_delivery_date') }}" class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Design Vision &amp; Notes</label>
+                        <textarea name="design_vision" rows="3" placeholder="Colors, uniform pieces, mascot details, referral context..." class="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary outline-none">{{ old('design_vision') }}</textarea>
+                    </div>
+
+                    <div class="pt-3 border-t border-slate-200 flex items-center justify-end gap-3">
+                        <button type="button" @click="addLeadModalOpen = false" class="px-4 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold uppercase tracking-wider rounded-lg transition-colors cursor-pointer">
+                            Cancel
+                        </button>
+                        <button type="submit" class="px-5 py-2 bg-secondary hover:bg-[#a11825] text-white text-xs font-black uppercase tracking-wider rounded-lg shadow-sm transition-colors cursor-pointer">
+                            Save New Lead
+                        </button>
+                    </div>
+                </form>
+            </div>
         </div>
     </div>
 
