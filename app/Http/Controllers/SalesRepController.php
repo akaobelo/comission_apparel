@@ -707,4 +707,203 @@ class SalesRepController extends Controller
 
         return back()->with('success', 'Lead inquiry reverted to New.');
     }
+
+    /**
+     * Base query for all leads assigned to this rep.
+     */
+    protected function assignedLeadsQuery(User $user)
+    {
+        $fullName = trim("{$user->first_name} {$user->last_name}");
+        return \App\Models\QuoteRequest::where(function ($q) use ($user, $fullName) {
+            $q->where('sales_rep_id', $user->id);
+            if (!empty($fullName)) {
+                $q->orWhere('sales_rep', $fullName);
+            }
+        });
+    }
+
+    /**
+     * Permanently delete a lead assigned to this rep (AJAX or form submit).
+     */
+    public function deleteInquiry(Request $request, \App\Models\QuoteRequest $quoteRequest)
+    {
+        $this->authorizeInquiryAccess($request->user(), $quoteRequest);
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($quoteRequest) {
+            if (method_exists($quoteRequest, 'comments')) {
+                $quoteRequest->comments()->delete();
+            }
+            $quoteRequest->delete();
+        });
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json(['success' => true, 'message' => 'Lead deleted.']);
+        }
+
+        return redirect()->route('rep.dashboard', ['tab' => 'inquiries'])
+            ->with('success', 'Lead deleted successfully.');
+    }
+
+    /**
+     * Export this rep's leads to an Excel (.xlsx) file.
+     * Optional `ids` (comma-separated) limits export to the currently filtered leads.
+     */
+    public function exportInquiriesXlsx(Request $request)
+    {
+        $user = $request->user();
+        $query = $this->assignedLeadsQuery($user)->with(['comments.user']);
+
+        $ids = array_filter(array_map('intval', explode(',', (string) $request->query('ids', ''))));
+        if (!empty($ids)) {
+            $query->whereIn('id', $ids);
+        }
+
+        $leads = $query->latest()->get();
+
+        $headers = [
+            'Lead ID', 'Lead Entry Date', 'Team / Organization', 'Contact Name', 'Position / Title',
+            'Organization Type', 'Email', 'Phone', 'Sport / Category', 'Lead Source', 'Lead Status',
+            'Estimated Qty', 'Package', 'Target Delivery Date', 'Design Vision & Notes',
+            'Comments Count', 'Latest Comment', 'All Comments', 'Created At',
+        ];
+
+        $rows = [];
+        foreach ($leads as $lead) {
+            $entryDate = $lead->lead_entry_date ?: $lead->created_at;
+            $comments = $lead->comments ?? collect();
+            $allComments = $comments->map(function ($c) {
+                $author = $c->user ? (trim("{$c->user->first_name} {$c->user->last_name}") ?: $c->user->email) : 'Agent';
+                return '[' . $c->created_at->format('Y-m-d H:i') . "] {$author}: {$c->body}";
+            })->implode("\n");
+
+            $rows[] = [
+                $lead->id,
+                $entryDate ? \Carbon\Carbon::parse($entryDate)->format('Y-m-d') : '',
+                $lead->organization_name ?: trim("{$lead->first_name} {$lead->last_name}"),
+                trim("{$lead->first_name} {$lead->last_name}"),
+                $lead->position_title ?? '',
+                $lead->organization_type ?? '',
+                $lead->email ?? '',
+                $lead->phone ?? '',
+                $lead->apparel_category ?? '',
+                $lead->lead_source ?? '',
+                $lead->effectiveLeadStatus(),
+                (string) ($lead->raw_quantity ?: $lead->estimated_quantity ?: ''),
+                str_replace('_', ' ', (string) ($lead->package_type ?? '')),
+                $lead->target_delivery_date ? \Carbon\Carbon::parse($lead->target_delivery_date)->format('Y-m-d') : '',
+                $lead->design_vision ?? '',
+                $comments->count(),
+                $comments->sortByDesc('created_at')->first()?->body ?? '',
+                $allComments,
+                $lead->created_at ? $lead->created_at->format('Y-m-d H:i') : '',
+            ];
+        }
+
+        $path = $this->buildSimpleXlsx('Leads', $headers, $rows);
+        $filename = 'Leads_' . Str::slug($user->name ?: 'rep') . '_' . date('Y-m-d') . '.xlsx';
+
+        return response()->download($path, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend(true);
+    }
+
+    /**
+     * Minimal dependency-free single-sheet XLSX writer (bold, frozen header row, auto filter).
+     */
+    protected function buildSimpleXlsx(string $sheetName, array $headers, array $rows): string
+    {
+        $esc = fn ($v) => htmlspecialchars(
+            preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', (string) $v),
+            ENT_XML1 | ENT_QUOTES,
+            'UTF-8'
+        );
+        $col = function (int $i) {
+            $s = '';
+            for ($i++; $i > 0; $i = intdiv($i - 1, 26)) {
+                $s = chr(65 + (($i - 1) % 26)) . $s;
+            }
+            return $s;
+        };
+
+        $cell = function ($ref, $value, $style = 0) use ($esc) {
+            if (is_int($value) || is_float($value)) {
+                return "<c r=\"{$ref}\" s=\"{$style}\"><v>{$value}</v></c>";
+            }
+            return "<c r=\"{$ref}\" t=\"inlineStr\" s=\"{$style}\"><is><t xml:space=\"preserve\">" . $esc($value) . '</t></is></c>';
+        };
+
+        $lastCol = $col(count($headers) - 1);
+        $lastRow = count($rows) + 1;
+
+        $sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            . '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+            . '<cols>';
+        foreach ($headers as $i => $h) {
+            $width = in_array($h, ['Design Vision & Notes', 'All Comments', 'Latest Comment']) ? 50 : max(14, strlen($h) + 4);
+            $n = $i + 1;
+            $sheet .= "<col min=\"{$n}\" max=\"{$n}\" width=\"{$width}\" customWidth=\"1\"/>";
+        }
+        $sheet .= '</cols><sheetData><row r="1">';
+        foreach ($headers as $i => $h) {
+            $sheet .= $cell($col($i) . '1', $h, 1);
+        }
+        $sheet .= '</row>';
+        foreach ($rows as $r => $row) {
+            $rn = $r + 2;
+            $sheet .= "<row r=\"{$rn}\">";
+            foreach (array_values($row) as $i => $v) {
+                $sheet .= $cell($col($i) . $rn, $v, 2);
+            }
+            $sheet .= '</row>';
+        }
+        $sheet .= "</sheetData><autoFilter ref=\"A1:{$lastCol}{$lastRow}\"/></worksheet>";
+
+        $styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            . '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>'
+            . '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+            . '<fill><patternFill patternType="solid"><fgColor rgb="FF0F172A"/><bgColor indexed="64"/></patternFill></fill></fills>'
+            . '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+            . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            . '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            . '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
+            . '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>'
+            . '</styleSheet>';
+
+        $safeSheet = $esc(mb_substr($sheetName, 0, 31));
+
+        $path = tempnam(sys_get_temp_dir(), 'leads_') . '.xlsx';
+        $zip = new \ZipArchive();
+        if ($zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+            throw new \RuntimeException('Unable to create XLSX file.');
+        }
+        $zip->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            . '<Default Extension="xml" ContentType="application/xml"/>'
+            . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            . '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+            . '</Types>');
+        $zip->addFromString('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            . '</Relationships>');
+        $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            . "<sheets><sheet name=\"{$safeSheet}\" sheetId=\"1\" r:id=\"rId1\"/></sheets>"
+            . "<definedNames><definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"0\" hidden=\"1\">'{$safeSheet}'!\$A\$1:\${$lastCol}\${$lastRow}</definedName></definedNames>"
+            . '</workbook>');
+        $zip->addFromString('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+            . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+            . '</Relationships>');
+        $zip->addFromString('xl/styles.xml', $styles);
+        $zip->addFromString('xl/worksheets/sheet1.xml', $sheet);
+        $zip->close();
+
+        return $path;
+    }
 }

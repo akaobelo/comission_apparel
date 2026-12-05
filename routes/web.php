@@ -385,7 +385,9 @@ Route::middleware(['auth', SalesRepMiddleware::class])->group(function () {
 
     // Agent Lead Hub (Manual Lead Entry, Pipeline Status, Comments, Expanded Lead View)
     Route::post('/rep/inquiries', [SalesRepController::class, 'storeInquiry'])->name('rep.inquiries.store');
+    Route::get('/rep/inquiries/export', [SalesRepController::class, 'exportInquiriesXlsx'])->name('rep.inquiries.export');
     Route::get('/rep/inquiries/{quoteRequest}', [SalesRepController::class, 'showInquiry'])->name('rep.inquiries.show');
+    Route::delete('/rep/inquiries/{quoteRequest}', [SalesRepController::class, 'deleteInquiry'])->name('rep.inquiries.delete');
     Route::post('/rep/inquiries/{quoteRequest}/update', [SalesRepController::class, 'updateInquiry'])->name('rep.inquiries.update');
     Route::post('/rep/inquiries/{quoteRequest}/lead-status', [SalesRepController::class, 'updateInquiryLeadStatus'])->name('rep.inquiries.lead-status');
     Route::post('/rep/inquiries/{quoteRequest}/comments', [SalesRepController::class, 'addInquiryComment'])->name('rep.inquiries.comments.store');
