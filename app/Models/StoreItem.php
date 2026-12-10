@@ -108,6 +108,62 @@ class StoreItem extends Model
         return 'Unisex';
     }
 
+    /**
+     * Determine whether an item's garment types are purely non-sized (e.g. standalone Backpack),
+     * meaning it has no gender/cut pattern of its own.
+     */
+    public static function isPurelyNonSizedTypes(array $types, bool $hasComponents = false): bool
+    {
+        if ($hasComponents) {
+            return false;
+        }
+
+        $cleanTypes = array_values(array_filter(
+            array_map(fn($t) => is_string($t) ? trim($t) : '', $types),
+            fn($t) => $t !== ''
+        ));
+
+        if (empty($cleanTypes)) {
+            return false;
+        }
+
+        return empty(array_intersect($cleanTypes, DesignCatalog::sizedTypes()));
+    }
+
+    /**
+     * Resolve the athlete's order-level gender from ordered items, ignoring purely non-sized
+     * items (like standalone Backpacks) so they never override the athlete's real apparel gender.
+     */
+    public static function resolveOrderGenderFromItems(array $itemsJson, ?string $fallback = null): string
+    {
+        foreach ($itemsJson as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+
+            $types = is_array($item['types'] ?? null)
+                ? $item['types']
+                : (!empty($item['type']) ? [(string) $item['type']] : []);
+            $hasComponents = !empty($item['components']) && is_array($item['components']);
+
+            if (self::isPurelyNonSizedTypes($types, $hasComponents)) {
+                continue;
+            }
+
+            $itemGender = trim((string) ($item['gender'] ?? ''));
+            if ($itemGender === '') {
+                $itemGender = self::detectGenderRestrictionFromName($item['name'] ?? null) ?? '';
+            }
+
+            if ($itemGender !== '' && self::normalizeGenderBucket($itemGender) !== 'Unisex') {
+                return $itemGender;
+            }
+        }
+
+        $cleanFallback = trim((string) ($fallback ?? ''));
+        return $cleanFallback !== '' ? $cleanFallback : 'Unisex';
+    }
+
     public function getWholesalePriceAttribute($value)
     {
         if (($value === null || (float) $value <= 0) && $this->design_catalog_id) {

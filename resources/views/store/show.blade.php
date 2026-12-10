@@ -1219,7 +1219,14 @@
                 isSaving: false,
                 saveSuccess: false,
                 saveMessage: '',
-                editItems: JSON.parse(JSON.stringify(config.items || [])).map(i => ({ ...i, gender: i.gender || config.orderGender || 'Mens / Boys' })),
+                editItems: JSON.parse(JSON.stringify(config.items || [])).map(i => {
+                    const hasSizes = i.sizes && Object.keys(i.sizes).length > 0;
+                    const hasComponents = i.components && i.components.length > 0;
+                    return {
+                        ...i,
+                        gender: (!hasSizes && !hasComponents) ? 'Unisex' : (i.gender || config.orderGender || 'Unisex')
+                    };
+                }),
                 customFields: config.customFields || {},
                 async verifyPin() {
                     if (!this.enteredPin || this.enteredPin.trim().length !== 4) {
@@ -1526,13 +1533,15 @@
                                                     <div class="font-bold text-slate-900 text-sm mb-1" x-text="item.name || 'Custom Item'"></div>
                                                     <div class="text-[10px] font-black uppercase tracking-widest text-primary mb-2">Qty: <span x-text="item.qty || 1"></span></div>
 
-                                                    <div class="mb-3">
-                                                        <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Gender / Cut Pattern</label>
-                                                        <select x-model="item.gender" class="w-full bg-white border border-slate-300 rounded text-xs px-2.5 py-1.5 font-bold text-slate-900 focus:outline-none focus:border-primary">
-                                                            <option value="Mens / Boys">Men's / Boy's Cut</option>
-                                                            <option value="Womens / Girls">Women's / Girl's Cut</option>
-                                                        </select>
-                                                    </div>
+                                                    <template x-if="(item.sizes && Object.keys(item.sizes).length > 0) || (item.components && item.components.length > 0)">
+                                                        <div class="mb-3">
+                                                            <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Gender / Cut Pattern</label>
+                                                            <select x-model="item.gender" class="w-full bg-white border border-slate-300 rounded text-xs px-2.5 py-1.5 font-bold text-slate-900 focus:outline-none focus:border-primary">
+                                                                <option value="Mens / Boys">Men's / Boy's Cut</option>
+                                                                <option value="Womens / Girls">Women's / Girl's Cut</option>
+                                                            </select>
+                                                        </div>
+                                                    </template>
 
                                                     <template x-if="item.sizes && Object.keys(item.sizes).length > 0">
                                                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">

@@ -506,18 +506,12 @@ class ManufacturerExcelExportService
                 'cells'          => [], // [colKey => ['entries' => [['size' => ..., 'qty' => ...]]]]
             ];
 
+            $sizedItemGenders = [];
             $orderTypeLabel = $order->isDirectOrder() ? 'Direct Order' : 'Store Order';
 
             foreach ($order->items_json as $item) {
                 $itemQty = max(1, (int) ($item['qty'] ?? 1));
                 $itemName = trim((string) ($item['name'] ?? 'Unknown Item'));
-                $rawItemGender = isset($item['gender']) && trim((string) $item['gender']) !== ''
-                    ? $item['gender']
-                    : ($order->gender ?? 'Unisex');
-                $itemGender = trim((string) $rawItemGender);
-                if ($athleteRow['gender'] === '' && $itemGender !== '') {
-                    $athleteRow['gender'] = $itemGender;
-                }
 
                 $isDirect = $order->isDirectOrder();
                 [$storeItem, $design] = $resolveModels($item, $isDirect);
@@ -525,6 +519,32 @@ class ManufacturerExcelExportService
                     $itemName = trim((string) $storeItem->name);
                 } elseif ($design && !empty($design->name) && $itemName === 'Unknown Item') {
                     $itemName = trim((string) $design->name);
+                }
+
+                $hasComponents = !empty($item['components']) && is_array($item['components']);
+                $resolvedItemTypes = isset($item['types']) && is_array($item['types']) && !empty($item['types'])
+                    ? $item['types']
+                    : (!empty($item['type'])
+                        ? [(string) $item['type']]
+                        : (is_array($storeItem?->types) && !empty($storeItem->types)
+                            ? $storeItem->types
+                            : (is_array($design?->types) ? $design->types : [])));
+                $isPurelyNonSizedItem = StoreItem::isPurelyNonSizedTypes($resolvedItemTypes, $hasComponents);
+                $itemLockedGender = StoreItem::detectGenderRestrictionFromName($itemName);
+
+                if ($isPurelyNonSizedItem && !$itemLockedGender) {
+                    $itemGender = 'Unisex';
+                } else {
+                    $rawItemGender = isset($item['gender']) && trim((string) $item['gender']) !== ''
+                        ? $item['gender']
+                        : ($itemLockedGender ?? ($order->gender ?? 'Unisex'));
+                    $itemGender = trim((string) $rawItemGender);
+                    if (!$isPurelyNonSizedItem && $itemGender !== '' && $this->normalizeGenderLabel($itemGender) !== 'Unisex') {
+                        $sizedItemGenders[] = $itemGender;
+                    }
+                }
+                if ($athleteRow['gender'] === '' && $itemGender !== '' && !$isPurelyNonSizedItem) {
+                    $athleteRow['gender'] = $itemGender;
                 }
                 $baseSort = (int) ($storeItem?->sort_order ?? $design?->sort_order ?? 999);
                 $itemIdentifier = $storeItem ? ('si_' . $storeItem->id) : ($design ? ('dc_' . $design->id) : ('nm_' . $this->normalizeKey($itemName)));
@@ -807,7 +827,9 @@ class ManufacturerExcelExportService
                     $sizeTotals[$cKey][$sizeStr] = ($sizeTotals[$cKey][$sizeStr] ?? 0) + $qty;
                     $allSizesSet[$sizeStr] = true;
 
-                    $genderBucket = $this->normalizeGenderLabel($itemGender);
+                    $isNonSizedPiece = in_array($p['type'], self::$packageNonSizedTypes, true)
+                        && !StoreItem::detectGenderRestrictionFromName($p['label']);
+                    $genderBucket = $isNonSizedPiece ? 'Unisex' : $this->normalizeGenderLabel($itemGender);
                     if (!isset($aggMap[$genderBucket][$cKey][$sizeStr])) {
                         $aggMap[$genderBucket][$cKey][$sizeStr] = [
                             'qty'        => 0,
@@ -877,6 +899,16 @@ class ManufacturerExcelExportService
                     'qty'            => $itemQty,
                     'payment_status' => $order->isPaid() ? 'Paid' : 'Unpaid',
                 ];
+            }
+
+            // Ensure athlete-level gender reflects actual sized apparel items rather than
+            // a legacy 'Mens / Boys' default saved on a standalone non-sized item like a Backpack.
+            if (!empty($sizedItemGenders)) {
+                if ($athleteRow['gender'] === '' || !in_array($athleteRow['gender'], $sizedItemGenders, true)) {
+                    $athleteRow['gender'] = $sizedItemGenders[0];
+                }
+            } else {
+                $athleteRow['gender'] = 'Unisex';
             }
 
             $athleteRows[] = $athleteRow;

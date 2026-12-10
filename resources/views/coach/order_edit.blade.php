@@ -155,6 +155,7 @@
                                         <div>
                                             <label class="block text-[10px] font-black uppercase text-slate-500 mb-1">Gender / Cut</label>
                                             <select :name="`items[${idx}][gender]`" x-model="item.gender" class="bg-white border border-slate-300 rounded px-3 py-2 text-sm text-slate-900 focus:border-primary focus:outline-none shadow-sm min-w-[120px]">
+                                                <option value="Unisex">Unisex / One Size</option>
                                                 <option value="Mens / Boys">Men's / Boy's</option>
                                                 <option value="Womens / Girls">Women's / Girl's</option>
                                                 <option value="Male">Male</option>

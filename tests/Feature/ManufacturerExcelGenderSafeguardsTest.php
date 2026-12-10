@@ -1142,4 +1142,198 @@ class ManufacturerExcelGenderSafeguardsTest extends TestCase
             @rmdir($tmpImgDir);
         }
     }
+
+    public function test_backpack_item_defaults_to_unisex_and_never_overrides_female_athlete_gender()
+    {
+        $coach = User::factory()->create(['role' => 'coach']);
+        $store = TeamStore::create([
+            'user_id'          => $coach->id,
+            'name'             => 'Alpha Speed Apparel',
+            'slug'             => 'alpha-speed-apparel-test',
+            'status'           => 'approved',
+            'pricing_approved' => true,
+            'is_archived'      => false,
+            'payment_mode'     => 'check',
+        ]);
+
+        $backpack = StoreItem::create([
+            'team_store_id' => $store->id,
+            'name'          => 'Alpha Speed Track & Field Backpack',
+            'type'          => 'backpack',
+            'types'         => ['backpack'],
+            'retail_price'  => 65.00,
+            'sort_order'    => 1,
+        ]);
+
+        $warmup = StoreItem::create([
+            'team_store_id' => $store->id,
+            'name'          => 'Alpha Speed Warm-up',
+            'types'         => ['warmup_top', 'warmup_bottom'],
+            'retail_price'  => 95.00,
+            'sort_order'    => 2,
+        ]);
+
+        $femaleUniform = StoreItem::create([
+            'team_store_id' => $store->id,
+            'name'          => 'Alpha Speed Female Legacy',
+            'types'         => ['uniform_top', 'uniform_bottom'],
+            'retail_price'  => 85.00,
+            'sort_order'    => 3,
+        ]);
+
+        // 1. Storefront checkout with Backpack FIRST + Womens/Girls apparel items (no top-level gender field)
+        $resp = $this->post(route('store.order.submit', $store->slug), [
+            'athlete_first_name' => 'Tia',
+            'athlete_last_name'  => 'Kayrouz',
+            'parent_email'       => 'tia@example.com',
+            'parent_phone'       => '5551112222',
+            'edit_pin'           => '1234',
+            'items'              => [
+                $backpack->id => [
+                    'selected' => '1',
+                    'qty'      => 1,
+                ],
+                $warmup->id => [
+                    'selected' => '1',
+                    'qty'      => 1,
+                    'units'    => [
+                        0 => [
+                            'gender' => 'Womens / Girls',
+                            'sizes'  => [
+                                'warmup_top'    => 'AS',
+                                'warmup_bottom' => 'AS',
+                            ],
+                        ],
+                    ],
+                ],
+                $femaleUniform->id => [
+                    'selected' => '1',
+                    'qty'      => 1,
+                    'units'    => [
+                        0 => [
+                            'gender' => 'Womens / Girls',
+                            'sizes'  => [
+                                'uniform_top'    => 'AS',
+                                'uniform_bottom' => 'AS',
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $resp->assertRedirect();
+        $newOrder = ParentOrder::latest('id')->first();
+        $this->assertNotNull($newOrder);
+        $this->assertSame('Womens / Girls', $newOrder->gender);
+        $this->assertSame('Unisex', $newOrder->items_json[0]['gender']);
+        $this->assertSame('Womens / Girls', $newOrder->items_json[1]['gender']);
+        $this->assertSame('Womens / Girls', $newOrder->items_json[2]['gender']);
+
+        // 2. Legacy existing order where backpack was wrongly saved as 'Mens / Boys' and polluted order->gender
+        $legacyOrder = ParentOrder::create([
+            'team_store_id'      => $store->id,
+            'athlete_first_name' => 'Ella',
+            'athlete_last_name'  => 'Hurst',
+            'parent_email'       => 'ella@example.com',
+            'parent_phone'       => '5553334444',
+            'gender'             => 'Mens / Boys',
+            'status'             => 'Submitted',
+            'payment_status'     => 'paid',
+            'items_json'         => [
+                [
+                    'id'     => $backpack->id,
+                    'name'   => $backpack->name,
+                    'types'  => ['backpack'],
+                    'qty'    => 1,
+                    'gender' => 'Mens / Boys',
+                    'sizes'  => [],
+                ],
+                [
+                    'id'     => $warmup->id,
+                    'name'   => $warmup->name,
+                    'types'  => ['warmup_top', 'warmup_bottom'],
+                    'qty'    => 1,
+                    'gender' => 'Womens / Girls',
+                    'sizes'  => ['warmup_top' => 'AM', 'warmup_bottom' => 'AM'],
+                ],
+                [
+                    'id'     => $femaleUniform->id,
+                    'name'   => $femaleUniform->name,
+                    'types'  => ['uniform_top', 'uniform_bottom'],
+                    'qty'    => 1,
+                    'gender' => 'Womens / Girls',
+                    'sizes'  => ['uniform_top' => 'AM', 'uniform_bottom' => 'AM'],
+                ],
+            ],
+        ]);
+
+        $service = app(ManufacturerExcelExportService::class);
+        $xlsxPath = $service->generateXlsx(collect([$newOrder, $legacyOrder]), $store->fresh(), 'Alpha Speed Apparel');
+
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($xlsxPath) === true);
+        $sheet1Xml = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
+        $sheet2Xml = (string) $zip->getFromName('xl/worksheets/sheet2.xml');
+        $sheet3Xml = (string) $zip->getFromName('xl/worksheets/sheet3.xml');
+        $sharedStringsXml = (string) $zip->getFromName('xl/sharedStrings.xml');
+        $zip->close();
+        @unlink($xlsxPath);
+
+        $ssDoc = new \SimpleXMLElement($sharedStringsXml);
+        $sharedStrings = [];
+        foreach ($ssDoc->si as $si) {
+            $sharedStrings[] = (string) $si->t;
+        }
+
+        $parseSheetRows = function (string $xml) use ($sharedStrings): array {
+            $doc = new \SimpleXMLElement($xml);
+            $doc->registerXPathNamespace('m', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
+            $rows = [];
+            foreach ($doc->xpath('//m:sheetData/m:row') as $row) {
+                $rData = [];
+                foreach ($row->c as $c) {
+                    $ref = (string) $c['r'];
+                    $letters = preg_replace('/[0-9]+/', '', $ref);
+                    $colIdx = 0;
+                    for ($i = 0; $i < strlen($letters); $i++) {
+                        $colIdx = $colIdx * 26 + (ord($letters[$i]) - 64);
+                    }
+                    $colIdx--;
+                    $type = (string) $c['t'];
+                    $val = isset($c->v) ? (string) $c->v : '';
+                    if ($type === 's' && $val !== '') {
+                        $val = $sharedStrings[(int) $val] ?? '';
+                    }
+                    $rData[$colIdx] = $val;
+                }
+                $rows[] = $rData;
+            }
+            return $rows;
+        };
+
+        // Sheet 3 (Athlete Visual Chart): BOTH Tia and Ella must show 'Womens / Girls' (not 'Mens / Boys')
+        $sheet3Rows = $parseSheetRows($sheet3Xml);
+        $this->assertSame('Tia', $sheet3Rows[3][0] ?? '');
+        $this->assertSame('Womens / Girls', $sheet3Rows[3][2] ?? '');
+        $this->assertSame('Ella', $sheet3Rows[4][0] ?? '');
+        $this->assertSame('Womens / Girls', $sheet3Rows[4][2] ?? '');
+
+        // Sheet 2 (Full Order Roster): Backpack rows show 'Unisex', apparel rows show 'Womens / Girls'
+        $sheet2Rows = $parseSheetRows($sheet2Xml);
+        $backpackGenders = [];
+        foreach (array_slice($sheet2Rows, 1) as $row) {
+            if (($row[8] ?? '') === $backpack->name) {
+                $backpackGenders[] = $row[4] ?? '';
+            }
+        }
+        $this->assertSame(['Unisex', 'Unisex'], $backpackGenders);
+
+        // Sheet 1 (Quantity by Size Chart): No 'Male' section at all, Backpacks grouped under 'Unisex'
+        $sheet1Rows = $parseSheetRows($sheet1Xml);
+        $sheet1GenderCol = array_values(array_unique(array_filter(array_map(fn($r) => $r[1] ?? '', $sheet1Rows))));
+        $this->assertNotContains('Male', $sheet1GenderCol);
+        $this->assertContains('Female', $sheet1GenderCol);
+        $this->assertContains('Unisex', $sheet1GenderCol);
+    }
 }

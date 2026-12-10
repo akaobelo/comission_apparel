@@ -3091,13 +3091,21 @@ class AdminController extends Controller
         // Rebuild items JSON from form data
         $itemsJson = [];
         foreach ($request->items as $idx => $item) {
+            $itemTypes = is_array($item['types'] ?? null) ? $item['types'] : [];
+            $hasComponents = !empty($item['components']) && is_array($item['components']);
+            $isPurelyNonSized = \App\Models\StoreItem::isPurelyNonSizedTypes($itemTypes, $hasComponents);
+            $lockedGender = \App\Models\StoreItem::detectGenderRestrictionFromName($item['name'] ?? null);
+            $entryGender = $isPurelyNonSized
+                ? ($lockedGender ?? 'Unisex')
+                : ($item['gender'] ?? $order->gender ?? 'Unisex');
+
             $entry = [
                 'id'           => $item['id'] ?? $idx,
                 'name'         => $item['name'] ?? 'Unknown',
-                'types'        => $item['types'] ?? [],
+                'types'        => $itemTypes,
                 'sizes'        => $item['sizes'] ?? [],
                 'qty'          => $item['qty'] ?? 1,
-                'gender'       => $item['gender'] ?? $order->gender ?? 'Mens / Boys',
+                'gender'       => $entryGender,
             ];
             if (!empty($item['components']) && is_array($item['components'])) {
                 $entry['components'] = $item['components'];
@@ -3351,8 +3359,14 @@ class AdminController extends Controller
                     foreach ($order->items_json as $item) {
                         $typesStr = isset($item['types']) ? implode(', ', $item['types']) : ($item['type'] ?? 'N/A');
                         
+                        $itemTypesList = isset($item['types']) && is_array($item['types'])
+                            ? $item['types']
+                            : (!empty($item['type']) ? [$item['type']] : []);
+                        $itemHasComponents = isset($item['components']) && is_array($item['components']) && !empty($item['components']);
+                        $isPurelyNonSized = \App\Models\StoreItem::isPurelyNonSizedTypes($itemTypesList, $itemHasComponents);
+
                         $sizesArr = [];
-                        if (isset($item['components']) && is_array($item['components'])) {
+                        if ($itemHasComponents) {
                             foreach ($item['components'] as $comp) {
                                 if (isset($comp['sizes']) && is_array($comp['sizes'])) {
                                     foreach ($comp['sizes'] as $t => $s) {
@@ -3363,11 +3377,6 @@ class AdminController extends Controller
                                 }
                             }
                         } elseif (isset($item['sizes']) && is_array($item['sizes'])) {
-                            $itemTypesList = isset($item['types']) && is_array($item['types'])
-                                ? $item['types']
-                                : (!empty($item['type']) ? [$item['type']] : []);
-                            $isPurelyNonSized = !empty($itemTypesList)
-                                && empty(array_intersect($itemTypesList, \App\Models\DesignCatalog::sizedTypes()));
                             $filteredSizes = $isPurelyNonSized
                                 ? array_filter($item['sizes'], fn($v, $k) => $k !== 'default' && !is_numeric($k), ARRAY_FILTER_USE_BOTH)
                                 : $item['sizes'];
@@ -3385,10 +3394,14 @@ class AdminController extends Controller
                                 $sizesArr[] = 'One Size';
                             }
                         }
-                        $sizesStr = !empty($sizesArr) ? implode(' | ', $sizesArr) : ($item['size'] ?? 'N/A');
+                        $sizesStr = !empty($sizesArr) ? implode(' | ', $sizesArr) : ($isPurelyNonSized ? 'One Size' : ($item['size'] ?? 'N/A'));
 
                         $qty = $item['qty'] ?? 1;
                         $pers = $this->resolveCsvItemPersonalization($item, $store->items);
+                        $csvItemLockedGender = \App\Models\StoreItem::detectGenderRestrictionFromName($item['name'] ?? null);
+                        $csvItemGender = $isPurelyNonSized
+                            ? ($csvItemLockedGender ?? 'Unisex')
+                            : ($item['gender'] ?? $order->gender ?? 'Not Specified');
 
                         fputcsv($file, [
                             $store->name,
@@ -3399,7 +3412,7 @@ class AdminController extends Controller
                             $order->parent_email ?? '',
                             $order->parent_phone ?? '',
                             $order->shipping_address ?? '',
-                            $item['gender'] ?? $order->gender ?? 'Not Specified',
+                            $csvItemGender,
                             $pers['name'] ? (trim((string) ($item['jersey_name'] ?? '')) !== '' ? trim((string) $item['jersey_name']) : ($order->jersey_name ?? '')) : '',
                             $pers['number'] ? (trim((string) ($item['jersey_number'] ?? '')) !== '' ? trim((string) $item['jersey_number']) : ($order->jersey_number ?? '')) : '',
                             $pers['backpack'] ? (trim((string) ($item['backpack_name'] ?? '')) !== '' ? trim((string) $item['backpack_name']) : ($order->backpack_name ?? '')) : '',

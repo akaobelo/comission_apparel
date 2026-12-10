@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use App\Models\TeamStore;
 use App\Models\ParentOrder;
 use App\Models\DesignCatalog;
+use App\Models\StoreItem;
 
 class StoreController extends Controller
 {
@@ -141,13 +142,17 @@ class StoreController extends Controller
                 }
             }
 
+            $lockedGender = $storeItem->detectedGenderRestriction();
+
             // Fallback for single-size legacy submission or non-sized items
             if (empty($units)) {
                 $units[] = [
                     'sizes'      => $details['sizes'] ?? [],
                     'components' => $details['components'] ?? [],
                     'qty'        => $qty,
-                    'gender'     => $details['gender'] ?? ($isSizedItem ? null : ($request->gender ?? 'Mens / Boys')),
+                    'gender'     => $isSizedItem
+                        ? ($details['gender'] ?? $lockedGender)
+                        : ($lockedGender ?? 'Unisex'),
                 ];
             }
 
@@ -163,7 +168,9 @@ class StoreController extends Controller
             $groupedUnits = [];
             foreach ($units as $unit) {
                 $unitCount = isset($unit['qty']) ? intval($unit['qty']) : 1;
-                $unitGender = !empty($unit['gender']) ? trim($unit['gender']) : trim($request->gender ?? 'Mens / Boys');
+                $unitGender = $isSizedItem
+                    ? (!empty($unit['gender']) ? trim($unit['gender']) : ($lockedGender ?? trim($request->gender ?? 'Unisex')))
+                    : ($lockedGender ?? 'Unisex');
                 $unit['gender'] = $unitGender;
 
                 $unitKey = serialize([
@@ -190,13 +197,12 @@ class StoreController extends Controller
                 if ($wholesaleUnitPrice <= 0) {
                     $wholesaleUnitPrice = $unitPrice;
                 }
-                $lockedGender = $storeItem->detectedGenderRestriction();
                 $entry = [
                     'id'              => $itemId,
                     'name'            => $storeItem->name,
                     'types'           => $types,
                     'qty'             => $unitQty,
-                    'gender'          => $lockedGender ?? ($unitData['gender'] ?? trim($request->gender ?? 'Mens / Boys')),
+                    'gender'          => $lockedGender ?? ($isSizedItem ? ($unitData['gender'] ?? trim($request->gender ?? 'Unisex')) : 'Unisex'),
                     'unit_price'      => $unitPrice,
                     'wholesale_price' => $wholesaleUnitPrice,
                     'line_total'      => round($unitPrice * $unitQty, 2),
@@ -278,7 +284,7 @@ class StoreController extends Controller
             'athlete_last_name'   => trim($request->athlete_last_name),
             'parent_email'        => trim($request->parent_email),
             'parent_phone'        => trim($request->parent_phone),
-            'gender'              => $request->filled('gender') ? trim($request->gender) : ($itemsJson[0]['gender'] ?? 'Mens / Boys'),
+            'gender'              => $request->filled('gender') ? trim($request->gender) : StoreItem::resolveOrderGenderFromItems($itemsJson),
             'jersey_name'         => $request->filled('jersey_name') ? trim((string) $request->jersey_name) : $derivedJerseyName,
             'jersey_number'       => $request->filled('jersey_number') ? trim((string) $request->jersey_number) : $derivedJerseyNumber,
             'backpack_name'       => $request->filled('backpack_name') ? trim((string) $request->backpack_name) : $derivedBackpackName,
@@ -691,9 +697,17 @@ class StoreController extends Controller
             if (isset($submittedItems[$idx])) {
                 $subItem = $submittedItems[$idx];
 
-                // Update gender if submitted (respecting gender-locked items like Male/Female packages)
-                if (!empty($subItem['gender'])) {
-                    $lockedGender = StoreItem::detectGenderRestrictionFromName($item['name'] ?? null);
+                // Update gender if submitted (respecting gender-locked items and non-sized items like backpacks)
+                $itemTypes = is_array($item['types'] ?? null)
+                    ? $item['types']
+                    : (!empty($item['type']) ? [(string) $item['type']] : []);
+                $itemHasComponents = !empty($item['components']) && is_array($item['components']);
+                $isPurelyNonSized = StoreItem::isPurelyNonSizedTypes($itemTypes, $itemHasComponents);
+                $lockedGender = StoreItem::detectGenderRestrictionFromName($item['name'] ?? null);
+
+                if ($isPurelyNonSized && !$lockedGender) {
+                    $item['gender'] = 'Unisex';
+                } elseif (!empty($subItem['gender'])) {
                     $item['gender'] = $lockedGender ?? trim($subItem['gender']);
                 }
 
@@ -730,6 +744,7 @@ class StoreController extends Controller
         unset($item);
 
         $order->items_json = $itemsJson;
+        $order->gender = StoreItem::resolveOrderGenderFromItems($itemsJson, $order->gender);
         $order->is_edited = true;
         $order->edited_by = 'parent (via PIN)';
 
