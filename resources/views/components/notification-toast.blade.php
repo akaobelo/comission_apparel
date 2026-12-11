@@ -56,18 +56,28 @@ function notificationSystem() {
     return {
         notifications: [],
         checkedIds: new Set(),
+        lastFetchedAt: 0,
         
         init() {
             // Check right away if logged in
             this.fetchNotifications();
             
-            // Poll every 15 seconds
+            // Poll every 30 seconds, only when the tab is visible
             setInterval(() => {
-                this.fetchNotifications();
-            }, 15000);
+                if (!document.hidden) {
+                    this.fetchNotifications();
+                }
+            }, 30000);
+
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && (Date.now() - this.lastFetchedAt) >= 30000) {
+                    this.fetchNotifications();
+                }
+            });
         },
         
         fetchNotifications() {
+            this.lastFetchedAt = Date.now();
             // Only try if not on welcome page specifically or if we know we are logged in.
             // A simple fetch will just 401 if not logged in, but we handle it gracefully.
             fetch('/notifications/unread', {

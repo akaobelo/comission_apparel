@@ -29,17 +29,16 @@ Route::get('/', function () {
             ->get();
     });
     
-    // Ensure default articles exist so visitors always see live interactive stories
-    try {
-        if (\App\Models\NewsArticle::count() === 0) {
-            (new \Database\Seeders\LandingPageSeeder())->run();
-            \Illuminate\Support\Facades\Cache::forget('site_landing_news_articles');
-        }
-    } catch (\Throwable $e) {
-        // Silently fallback if table doesn't exist during initial install
-    }
-
     $newsArticles = \Illuminate\Support\Facades\Cache::remember('site_landing_news_articles', 300, function () {
+        // Ensure default articles exist on cache miss so visitors always see live interactive stories
+        try {
+            if (\App\Models\NewsArticle::count() === 0) {
+                (new \Database\Seeders\LandingPageSeeder())->run();
+            }
+        } catch (\Throwable $e) {
+            // Silently fallback if table doesn't exist during initial install
+        }
+
         return \App\Models\NewsArticle::where('is_active', true)
             ->orderBy('is_featured', 'desc')
             ->orderBy('sort_order', 'asc')

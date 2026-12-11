@@ -68,7 +68,7 @@ class AdminController extends Controller
             ));
         }
 
-        $query = User::where('role', 'coach');
+        $query = User::where('role', 'coach')->with('teamStore');
 
         // Search functionality
         if ($request->filled('search')) {
@@ -475,10 +475,12 @@ class AdminController extends Controller
 
         $salesAgents = SalesAgent::orderBy('sort_order', 'asc')->get();
 
+        $landingSettings = SiteSetting::all()->pluck('value', 'key');
+
         $heroSettings = [
-            'subtitle'   => \App\Models\SiteSetting::where('key', 'hero_subtitle')->value('value') ?? 'Premium armor tailored for programs that demand greatness. Built for the modern athlete, delivered with lightning speed.',
-            'media_path' => \App\Models\SiteSetting::where('key', 'hero_media_path')->value('value'),
-            'media_type' => \App\Models\SiteSetting::where('key', 'hero_media_type')->value('value') ?? 'image',
+            'subtitle'   => $landingSettings['hero_subtitle'] ?? 'Premium armor tailored for programs that demand greatness. Built for the modern athlete, delivered with lightning speed.',
+            'media_path' => $landingSettings['hero_media_path'] ?? null,
+            'media_type' => $landingSettings['hero_media_type'] ?? 'image',
         ];
 
         $campaignStores = TeamStore::whereHas('user', function($q) {
@@ -538,7 +540,6 @@ class AdminController extends Controller
         });
 
         $newsArticles = NewsArticle::orderBy('sort_order', 'asc')->orderBy('published_at', 'desc')->get();
-        $landingSettings = SiteSetting::all()->pluck('value', 'key');
         
         $salesReps = User::whereIn('role', ['sales_rep', 'partner', 'agent'])
             ->where(function ($q) {
