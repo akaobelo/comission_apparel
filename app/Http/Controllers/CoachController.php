@@ -200,7 +200,7 @@ class CoachController extends Controller
             'slug'         => Str::slug($request->name) . '-' . strtolower(Str::random(6)),
             'logo_path'    => $user->logo_path,
             'package_type' => $request->package_type ?? 'individual',
-            'payment_mode' => 'in_house', // Default to Cash Collection unless admin moves to Online pay
+            'payment_mode' => $user->payment_mode ?: 'in_house', // Inherit coach's Super Admin assigned payment mode
             'status'       => 'pending',
         ]);
 
@@ -1600,10 +1600,10 @@ class CoachController extends Controller
         $preDepositTotal = round($subtotal + $taxAmount, 2);
         $depositApplied = round(min($availableDeposit, $preDepositTotal), 2);
 
-        // Check if Pay by Check is active for this coach's active non-archived store
-        $isCoachCheckPayment = $activeStore
-            ? (!$activeStore->is_archived && $activeStore->isCheckPayment())
-            : $user->teamStores()->where('is_archived', false)->where('payment_mode', 'check')->exists();
+        // Check if Pay by Check is active for this coach (active store or coach profile payment_mode)
+        $effectivePaymentMode = $user->getEffectivePaymentMode($activeStore);
+        $isCoachCheckPayment = ($effectivePaymentMode === 'check')
+            || (!$activeStore && $user->teamStores()->where('is_archived', false)->where('payment_mode', 'check')->exists());
 
         if ($isCoachCheckPayment) {
             $runningDeposit = 0.0;

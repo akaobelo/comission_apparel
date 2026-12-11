@@ -2864,7 +2864,21 @@
                                 @if($coach->teamStore)
                                     <a href="{{ route('admin.store.edit', ['store' => $coach->teamStore, 'return_to' => route('admin.dashboard', ['tab' => 'coaches'])]) }}" class="text-primary hover:underline text-xs font-bold uppercase">{{ $coach->teamStore->name }}</a>
                                 @else
-                                    <span class="text-slate-400 text-xs">No Store</span>
+                                    @php $coachPayMode = $coach->payment_mode ?? 'in_house'; @endphp
+                                    <div class="flex flex-col gap-1.5">
+                                        <span class="text-slate-400 text-[11px] font-semibold">No Store</span>
+                                        <div class="flex items-center gap-1.5">
+                                            <select name="payment_mode"
+                                                onchange="quickUpdateCoachPaymentMode(this, {{ $coach->id }})"
+                                                title="Assign payment option for coach without a store"
+                                                class="coach-payment-mode-select text-[11px] font-bold rounded-md px-2 py-1 border shadow-sm cursor-pointer outline-none transition-colors {{ $coachPayMode === 'online' ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100' : ($coachPayMode === 'check' ? 'bg-blue-50 text-blue-800 border-blue-300 hover:bg-blue-100' : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100') }}">
+                                                <option value="in_house" {{ $coachPayMode === 'in_house' ? 'selected' : '' }}>💵 Cash</option>
+                                                <option value="online" {{ $coachPayMode === 'online' ? 'selected' : '' }}>💳 Credit Card</option>
+                                                <option value="check" {{ $coachPayMode === 'check' ? 'selected' : '' }}>📑 Check (Waived)</option>
+                                            </select>
+                                            <span class="save-status-badge text-[10px] font-bold"></span>
+                                        </div>
+                                    </div>
                                 @endif
                             </td>
                             <td class="px-5 py-4">
@@ -5634,6 +5648,61 @@
             }
         } catch (err) {
             console.error('Failed to update store payment mode:', err);
+            if (badge) {
+                badge.innerHTML = '<span class="text-red-600 font-black text-[10px]">✕ Error</span>';
+            }
+        }
+    };
+
+    window.quickUpdateCoachPaymentMode = async function(selectEl, coachId) {
+        const newMode = selectEl.value;
+        const container = selectEl.parentElement;
+        const badge = container ? container.querySelector('.save-status-badge') : null;
+
+        selectEl.classList.remove(
+            'bg-emerald-50', 'text-emerald-800', 'border-emerald-300', 'hover:bg-emerald-100',
+            'bg-blue-50', 'text-blue-800', 'border-blue-300', 'hover:bg-blue-100',
+            'bg-amber-50', 'text-amber-800', 'border-amber-300', 'hover:bg-amber-100'
+        );
+        if (newMode === 'online') {
+            selectEl.classList.add('bg-emerald-50', 'text-emerald-800', 'border-emerald-300', 'hover:bg-emerald-100');
+        } else if (newMode === 'check') {
+            selectEl.classList.add('bg-blue-50', 'text-blue-800', 'border-blue-300', 'hover:bg-blue-100');
+        } else {
+            selectEl.classList.add('bg-amber-50', 'text-amber-800', 'border-amber-300', 'hover:bg-amber-100');
+        }
+
+        if (badge) {
+            badge.innerHTML = '<span class="text-slate-400 font-semibold text-[10px] animate-pulse">Saving...</span>';
+        }
+
+        try {
+            const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
+            const res = await fetch(`/admin/coach/${coachId}/payment-mode`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': token,
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: JSON.stringify({ payment_mode: newMode })
+            });
+            const data = await res.json();
+            if (data.success) {
+                if (badge) {
+                    badge.innerHTML = '<span class="text-emerald-600 font-black text-[10px] inline-flex items-center gap-0.5">✓ Saved</span>';
+                    setTimeout(() => {
+                        badge.innerHTML = '';
+                    }, 2500);
+                }
+            } else {
+                if (badge) {
+                    badge.innerHTML = '<span class="text-red-600 font-black text-[10px]">✕ Error</span>';
+                }
+            }
+        } catch (err) {
+            console.error('Failed to update coach payment mode:', err);
             if (badge) {
                 badge.innerHTML = '<span class="text-red-600 font-black text-[10px]">✕ Error</span>';
             }

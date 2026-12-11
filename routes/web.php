@@ -401,6 +401,7 @@ Route::middleware(['auth', AdminMiddleware::class])->group(function () {
 
     // Coach CRUD
     Route::get('/admin/coaches/export', [AdminController::class, 'exportCoaches'])->name('admin.coaches.export');
+    Route::post('/admin/coach/{user}/payment-mode', [AdminController::class, 'updateCoachPaymentMode'])->name('admin.coach.payment-mode');
     Route::delete('/admin/coach/{user}/delete', [AdminController::class, 'deleteCoach'])->name('admin.coach.delete');
 });
 

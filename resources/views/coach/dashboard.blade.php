@@ -704,7 +704,10 @@
                             $isTaxExempt = (bool) $user->is_tax_exempt;
                             $taxRate = $isTaxExempt ? 0.00 : (float) config('services.stripe.tax_rate', 0.075);
                             $draftTax = $isTaxExempt ? 0.00 : round($draftSubtotal * $taxRate, 2);
-                            $isCheckPayment = ($store && $store->isCheckPayment()) || $user->teamStores()->where('payment_mode', 'check')->exists();
+                            $effectiveDirectPaymentMode = $user->getEffectivePaymentMode($store);
+                            $isCheckPayment = ($effectiveDirectPaymentMode === 'check')
+                                || ($store && !$store->is_archived && $store->isCheckPayment())
+                                || (!$store && $user->teamStores()->where('is_archived', false)->where('payment_mode', 'check')->exists());
 
                             $availableDirectDeposit = $user->getAvailableDepositFor('direct', $store);
                             $draftDepositCredit = ($draftSubtotal > 0) ? round(min($availableDirectDeposit, $draftSubtotal + $draftTax), 2) : 0.00;
@@ -754,6 +757,25 @@
                                     <span>Credit Card Fee</span>
                                     <span class="font-bold text-slate-900">${{ number_format($draftFee, 2) }}</span>
                                 </div>
+                                @if($effectiveDirectPaymentMode === 'online')
+                                    <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 mt-2">
+                                        <div class="font-bold uppercase tracking-wider text-[11px] text-emerald-900 flex items-center gap-1.5 mb-1">
+                                            💳 Payment Method: Credit Card (Stripe Checkout)
+                                        </div>
+                                        <p class="text-[11px] text-emerald-800 leading-relaxed">
+                                            Submit your order securely online via Stripe credit card checkout.
+                                        </p>
+                                    </div>
+                                @else
+                                    <div class="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 mt-2">
+                                        <div class="font-bold uppercase tracking-wider text-[11px] text-amber-900 flex items-center gap-1.5 mb-1">
+                                            💵 Payment Method: Cash Collection
+                                        </div>
+                                        <p class="text-[11px] text-amber-800 leading-relaxed">
+                                            Collect funds directly from your athletes/parents, then submit your order payment online via Stripe Checkout.
+                                        </p>
+                                    </div>
+                                @endif
                             @endif
                             <div class="flex justify-between text-sm font-black text-slate-900 pt-2 border-t border-slate-200">
                                 <span>Total {{ $isCheckPayment ? 'Order Amount' : 'Due' }}</span>
@@ -839,17 +861,36 @@
                     <input type="text" name="phone" value="{{ old('phone', $user->phone) }}" placeholder="e.g. (813) 220-4409" class="w-full bg-white border border-slate-300 rounded-lg px-4 py-3 text-slate-900 focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none shadow-sm">
                     <p class="text-[11px] text-slate-500 mt-1">Direct phone number our production team can reach you at regarding your store approval.</p>
                 </div>
+                @php $assignedCoachPayMode = $user->payment_mode ?? 'in_house'; @endphp
                 <div>
                     <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">Payment Collection Method</label>
-                    <div class="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl flex items-start gap-3">
-                        <span class="text-xl">💵</span>
-                        <div>
-                            <span class="block text-xs font-bold text-amber-900 uppercase tracking-wide">Cash Collection (Default)</span>
-                            <span class="block text-[11px] text-amber-800 mt-0.5 leading-relaxed">You collect funds directly from parents. Commission Apparel will invoice you for the manufacturing total upon master order finalization.</span>
-                            <span class="block text-[10px] text-amber-700 mt-1 font-semibold">Note: Online Credit Card Checkout (Stripe) can be enabled by Commission Apparel Super Admin upon request.</span>
+                    @if($assignedCoachPayMode === 'check')
+                        <div class="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl flex items-start gap-3">
+                            <span class="text-xl">📑</span>
+                            <div>
+                                <span class="block text-xs font-bold text-blue-900 uppercase tracking-wide">Pay by Check (Assigned by Super Admin)</span>
+                                <span class="block text-[11px] text-blue-800 mt-0.5 leading-relaxed">Payment requirements are waived for your organization. Your school/program will issue payment by check or PO.</span>
+                            </div>
                         </div>
-                    </div>
-                    <input type="hidden" name="payment_mode" value="in_house">
+                    @elseif($assignedCoachPayMode === 'online')
+                        <div class="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl flex items-start gap-3">
+                            <span class="text-xl">💳</span>
+                            <div>
+                                <span class="block text-xs font-bold text-emerald-900 uppercase tracking-wide">Online Credit Card Payment (Assigned by Super Admin)</span>
+                                <span class="block text-[11px] text-emerald-800 mt-0.5 leading-relaxed">Parents and coaches pay securely via Stripe credit card checkout upon placing their order.</span>
+                            </div>
+                        </div>
+                    @else
+                        <div class="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl flex items-start gap-3">
+                            <span class="text-xl">💵</span>
+                            <div>
+                                <span class="block text-xs font-bold text-amber-900 uppercase tracking-wide">Cash Collection (Default)</span>
+                                <span class="block text-[11px] text-amber-800 mt-0.5 leading-relaxed">You collect funds directly from parents. Commission Apparel will invoice you for the manufacturing total upon master order finalization.</span>
+                                <span class="block text-[10px] text-amber-700 mt-1 font-semibold">Note: Online Credit Card Checkout (Stripe) or Pay by Check can be enabled by Commission Apparel Super Admin upon request.</span>
+                            </div>
+                        </div>
+                    @endif
+                    <input type="hidden" name="payment_mode" value="{{ $assignedCoachPayMode }}">
                 </div>
                 {{-- <div>
                     <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">Package / Order Type</label>

@@ -650,6 +650,7 @@ class AdminController extends Controller
             'sales_rep'        => ['nullable', 'string', 'max:255'],
             'sales_rep_id'     => ['nullable', 'exists:users,id'],
             'is_tax_exempt'    => ['nullable', 'boolean'],
+            'payment_mode'     => ['nullable', 'in:in_house,online,check'],
             'deposit_amount'   => ['nullable', 'numeric', 'min:0'],
             'deposit_apply_to' => ['nullable', 'in:both,direct,store'],
             'deposit_applied'  => ['nullable', 'boolean'],
@@ -657,6 +658,13 @@ class AdminController extends Controller
         ]);
 
         $validated['is_tax_exempt'] = $request->boolean('is_tax_exempt');
+
+        $isSuperAdmin = \Illuminate\Support\Facades\Auth::check() && \Illuminate\Support\Facades\Auth::user()->isAdmin();
+        if ($isSuperAdmin && $request->filled('payment_mode')) {
+            $validated['payment_mode'] = $request->input('payment_mode');
+        } else {
+            unset($validated['payment_mode']);
+        }
 
         if ($request->has('deposit_amount')) {
             $validated['deposit_amount'] = round((float) ($request->input('deposit_amount') ?: 0), 2);
@@ -771,6 +779,13 @@ class AdminController extends Controller
             }
         }
 
+        if ($isSuperAdmin && $request->filled('payment_mode')) {
+            $activeStore = $user->teamStores()->where('is_archived', false)->latest()->first();
+            if ($activeStore) {
+                $activeStore->update(['payment_mode' => $user->payment_mode]);
+            }
+        }
+
         if ($request->filled('return_to')) {
             return redirect($request->input('return_to'))
                 ->with('success', "Coach {$user->name}'s profile has been updated.");
@@ -783,6 +798,44 @@ class AdminController extends Controller
 
         return redirect()->route('admin.dashboard', ['tab' => 'coaches'])
             ->with('success', "Coach {$user->name}'s profile has been updated.");
+    }
+
+    public function updateCoachPaymentMode(Request $request, User $user)
+    {
+        if (!\Illuminate\Support\Facades\Auth::check() || !\Illuminate\Support\Facades\Auth::user()->isAdmin()) {
+            abort(403, 'Only Super Admin can update coach payment methods.');
+        }
+        if ($user->role !== 'coach') {
+            abort(404);
+        }
+
+        $validated = $request->validate([
+            'payment_mode' => ['required', 'in:in_house,online,check'],
+        ]);
+
+        $user->update(['payment_mode' => $validated['payment_mode']]);
+
+        $activeStore = $user->teamStores()->where('is_archived', false)->latest()->first();
+        if ($activeStore) {
+            $activeStore->update(['payment_mode' => $validated['payment_mode']]);
+        }
+
+        $label = match($validated['payment_mode']) {
+            'online' => 'Online Credit Card Payment (Stripe)',
+            'check'  => 'Pay by Check (Waived)',
+            default  => 'Cash Collection (In-House)',
+        };
+
+        if ($request->wantsJson() || $request->ajax() || $request->header('X-Requested-With') === 'XMLHttpRequest') {
+            return response()->json([
+                'success'      => true,
+                'message'      => "Coach \"{$user->name}\" payment mode updated to: {$label}.",
+                'payment_mode' => $validated['payment_mode'],
+                'label'        => $label,
+            ]);
+        }
+
+        return back()->with('success', "Coach \"{$user->name}\" payment mode updated to: {$label}.");
     }
 
     public function resetCoachPassword(Request $request, User $user)

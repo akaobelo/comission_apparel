@@ -35,6 +35,7 @@ class User extends Authenticatable
         'commission_rate',
         'referral_slug',
         'is_tax_exempt',
+        'payment_mode',
         'sales_rep_assigned_at',
         'deposit_amount',
         'deposit_apply_to',
@@ -71,6 +72,29 @@ class User extends Authenticatable
             'deposit_applied' => 'boolean',
             'deposit_applied_at' => 'datetime',
         ];
+    }
+
+    public function isOnlinePayment(): bool
+    {
+        return ($this->payment_mode ?? 'in_house') === 'online';
+    }
+
+    public function isCheckPayment(): bool
+    {
+        return ($this->payment_mode ?? 'in_house') === 'check';
+    }
+
+    public function isInHousePayment(): bool
+    {
+        return ($this->payment_mode ?? 'in_house') === 'in_house';
+    }
+
+    public function getEffectivePaymentMode(?TeamStore $store = null): string
+    {
+        if ($store && !$store->is_archived && !empty($store->payment_mode)) {
+            return $store->payment_mode;
+        }
+        return $this->payment_mode ?: 'in_house';
     }
 
     public function canApplyDepositTo(string $orderType): bool
