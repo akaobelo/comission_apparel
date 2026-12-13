@@ -1548,6 +1548,7 @@ class AdminController extends Controller
         @ini_set('memory_limit', '512M');
 
         $oldDesignName = $design->name;
+        $oldDesignTypes = is_array($design->types) ? $design->types : (!empty($design->type) ? [$design->type] : []);
 
         $validated = $request->validate([
             'name'                 => ['required', 'string', 'max:255'],
@@ -1653,15 +1654,23 @@ class AdminController extends Controller
 
         StoreItem::where('design_catalog_id', $design->id)->update($syncData);
 
-        // If the design name changed, keep existing orders' items_json item name in sync
-        // so renaming an item never orphans existing orders or pulls mismatched items.
-        if (trim((string) $oldDesignName) !== trim((string) $validated['name'])) {
+        // If the design name or checked garment types changed, keep existing orders' items_json
+        // in sync so renaming or editing package pieces never leaves stale/missing pieces on orders.
+        $nameChanged = trim((string) $oldDesignName) !== trim((string) $validated['name']);
+        $oldTypesSorted = array_values(array_unique($oldDesignTypes));
+        $newTypesSorted = array_values(array_unique($validated['types']));
+        sort($oldTypesSorted);
+        sort($newTypesSorted);
+        $typesChanged = $oldTypesSorted !== $newTypesSorted;
+
+        if ($nameChanged || $typesChanged) {
             $storeItemIdsByStore = [];
-            $oldNamesByStore = [];
+            $matchNamesByStore = [];
             foreach ($affectedStoreItems as $asi) {
                 $storeItemIdsByStore[$asi->team_store_id][(int) $asi->id] = true;
-                $oldNamesByStore[$asi->team_store_id][strtolower(trim((string) $asi->name))] = true;
-                $oldNamesByStore[$asi->team_store_id][strtolower(trim((string) $oldDesignName))] = true;
+                $matchNamesByStore[$asi->team_store_id][strtolower(trim((string) $asi->name))] = true;
+                $matchNamesByStore[$asi->team_store_id][strtolower(trim((string) $oldDesignName))] = true;
+                $matchNamesByStore[$asi->team_store_id][strtolower(trim((string) $validated['name']))] = true;
             }
 
             if (!empty($storeItemIdsByStore)) {
@@ -1676,9 +1685,20 @@ class AdminController extends Controller
                     foreach ($items as $idx => $it) {
                         $itId = isset($it['id']) ? (int) $it['id'] : 0;
                         $itNameLower = strtolower(trim((string) ($it['name'] ?? '')));
-                        if (isset($storeItemIdsByStore[$sId][$itId]) || ($itNameLower !== '' && isset($oldNamesByStore[$sId][$itNameLower]))) {
-                            $items[$idx]['name'] = $validated['name'];
-                            $changed = true;
+                        if (isset($storeItemIdsByStore[$sId][$itId]) || ($itNameLower !== '' && isset($matchNamesByStore[$sId][$itNameLower]))) {
+                            if ($nameChanged) {
+                                $items[$idx]['name'] = $validated['name'];
+                                $changed = true;
+                            }
+                            if ($typesChanged && empty($it['components'])) {
+                                $items[$idx]['types'] = $validated['types'];
+                                $items[$idx]['sizes'] = \App\Services\ManufacturerExcelExportService::reconcileItemSizesToTypes(
+                                    is_array($it['sizes'] ?? null) ? $it['sizes'] : [],
+                                    $validated['types'],
+                                    !empty($it['size']) ? (string) $it['size'] : null
+                                );
+                                $changed = true;
+                            }
                         }
                     }
                     if ($changed) {
@@ -2824,33 +2844,14 @@ class AdminController extends Controller
                 if (!empty($targetTypes)) {
                     $items[$idx]['types'] = $targetTypes;
 
-                    // Remap piece size keys when source & target packages use different numbered slots
-                    // (e.g. uniform_top -> uniform_2_top, uniform_bottom -> uniform_2_bottom)
+                    // Reconcile piece size keys strictly to the target package's current types
+                    // (drops stale pieces from the old package and fills newly-required pieces)
                     if (!empty($items[$idx]['sizes']) && is_array($items[$idx]['sizes'])) {
-                        $remappedSizes = [];
-                        $usedTargetKeys = [];
-                        foreach ($items[$idx]['sizes'] as $sizeKey => $sizeVal) {
-                            $sizeKeyStr = (string) $sizeKey;
-                            if (in_array($sizeKeyStr, $targetTypes, true)) {
-                                $remappedSizes[$sizeKeyStr] = $sizeVal;
-                                $usedTargetKeys[$sizeKeyStr] = true;
-                            } else {
-                                $baseSource = \App\Services\ManufacturerExcelExportService::normalizeBaseGarmentType($sizeKeyStr);
-                                $matchedTargetKey = null;
-                                foreach ($targetTypes as $tType) {
-                                    $tTypeStr = (string) $tType;
-                                    if (!isset($usedTargetKeys[$tTypeStr])
-                                        && \App\Services\ManufacturerExcelExportService::normalizeBaseGarmentType($tTypeStr) === $baseSource) {
-                                        $matchedTargetKey = $tTypeStr;
-                                        break;
-                                    }
-                                }
-                                $finalKey = $matchedTargetKey ?? $sizeKeyStr;
-                                $remappedSizes[$finalKey] = $sizeVal;
-                                $usedTargetKeys[$finalKey] = true;
-                            }
-                        }
-                        $items[$idx]['sizes'] = $remappedSizes;
+                        $items[$idx]['sizes'] = \App\Services\ManufacturerExcelExportService::reconcileItemSizesToTypes(
+                            $items[$idx]['sizes'],
+                            $targetTypes,
+                            !empty($items[$idx]['size']) ? (string) $items[$idx]['size'] : null
+                        );
                     }
                 }
                 $changed = true;
@@ -3121,10 +3122,50 @@ class AdminController extends Controller
     public function editOrder(ParentOrder $order)
     {
         $this->authorizeOrderAccess($order);
-        $order->load(['teamStore.user', 'salesRep']);
+        $order->load(['teamStore.user', 'teamStore.items.designCatalog', 'salesRep']);
         $sizeChart = DesignCatalog::sizeChart();
         $salesReps = User::whereIn('role', ['sales_rep', 'partner', 'agent'])->get();
-        return view('admin.order_edit', compact('order', 'sizeChart', 'salesReps'));
+
+        $storeItems = $order->teamStore ? $order->teamStore->items : collect();
+        $editableItems = [];
+        foreach (is_array($order->items_json) ? $order->items_json : [] as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            if (empty($item['components'])) {
+                $itemId = isset($item['id']) && is_numeric($item['id']) ? (int) $item['id'] : null;
+                $itemName = trim((string) ($item['name'] ?? ''));
+                $storeItem = null;
+                if (!$order->isDirectOrder() && $storeItems->isNotEmpty()) {
+                    if ($itemId) {
+                        $storeItem = $storeItems->firstWhere('id', $itemId)
+                            ?? $storeItems->firstWhere('design_catalog_id', $itemId);
+                    }
+                    if (!$storeItem && $itemName !== '') {
+                        $storeItem = $storeItems->first(fn($si) => strcasecmp(trim((string) $si->name), $itemName) === 0);
+                    }
+                }
+                $design = $storeItem?->designCatalog;
+                if (!$design && $order->isDirectOrder() && $itemId) {
+                    $design = DesignCatalog::find($itemId);
+                }
+                $currentTypes = is_array($storeItem?->types) && !empty($storeItem->types)
+                    ? $storeItem->types
+                    : (is_array($design?->types) && !empty($design->types) ? $design->types : []);
+
+                if (!empty($currentTypes)) {
+                    $item['types'] = $currentTypes;
+                    $item['sizes'] = \App\Services\ManufacturerExcelExportService::reconcileItemSizesToTypes(
+                        is_array($item['sizes'] ?? null) ? $item['sizes'] : [],
+                        $currentTypes,
+                        !empty($item['size']) ? (string) $item['size'] : null
+                    );
+                }
+            }
+            $editableItems[] = $item;
+        }
+
+        return view('admin.order_edit', compact('order', 'sizeChart', 'salesReps', 'editableItems'));
     }
 
     public function updateOrder(Request $request, ParentOrder $order)

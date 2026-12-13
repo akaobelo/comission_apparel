@@ -601,18 +601,39 @@ class ManufacturerExcelExportService
 
                     $sizesMap = (isset($item['sizes']) && is_array($item['sizes'])) ? array_filter($item['sizes'], fn($v) => $v !== null && $v !== '') : [];
 
-                    // Strip bogus 'default' fallback size (e.g. 'AS') from purely non-sized items like standalone Backpacks
-                    if (!empty($itemTypes) && empty(array_intersect($itemTypes, DesignCatalog::sizedTypes()))) {
-                        $sizesMap = array_filter(
+                    // Reconcile the order's saved sizes snapshot against the current StoreItem / DesignCatalog types
+                    // so editing a package's checked Item Types or reassigning orders never leaves stale pieces
+                    // (e.g. Leggings/Warm-ups) or omits newly-added pieces (e.g. Shirts (long sleeve)) on the Excel sheet.
+                    $currentCatalogTypes = is_array($storeItem?->types) && !empty($storeItem->types)
+                        ? $storeItem->types
+                        : (!empty($storeItem?->type)
+                            ? [(string) $storeItem->type]
+                            : (is_array($design?->types) && !empty($design->types)
+                                ? $design->types
+                                : (!empty($design?->type) ? [(string) $design->type] : [])));
+
+                    if (!empty($currentCatalogTypes)) {
+                        $effectiveTypes = self::expandTargetGarmentTypes($currentCatalogTypes, $sizesMap);
+                        $sizesMap = self::reconcileItemSizesToTypes(
                             $sizesMap,
-                            fn($v, $k) => $k !== 'default' && !is_numeric($k),
-                            ARRAY_FILTER_USE_BOTH
+                            $currentCatalogTypes,
+                            !empty($item['size']) ? (string) $item['size'] : null
                         );
+                    } else {
+                        $effectiveTypes = $itemTypes;
+                        // Strip bogus 'default' fallback size (e.g. 'AS') from purely non-sized items like standalone Backpacks
+                        if (!empty($itemTypes) && empty(array_intersect($itemTypes, DesignCatalog::sizedTypes()))) {
+                            $sizesMap = array_filter(
+                                $sizesMap,
+                                fn($v, $k) => $k !== 'default' && !is_numeric($k),
+                                ARRAY_FILTER_USE_BOTH
+                            );
+                        }
                     }
 
                     // Check if this item also includes non-sized package items (like a Backpack inside a Uniform Package)
                     $extraNonSized = [];
-                    foreach ($itemTypes as $t) {
+                    foreach ($effectiveTypes as $t) {
                         if (in_array($t, self::$packageNonSizedTypes, true) && !isset($sizesMap[$t])) {
                             $extraNonSized[] = $t;
                         }
@@ -1527,6 +1548,224 @@ class ManufacturerExcelExportService
             return 'warmup_set';
         }
         return $type;
+    }
+
+    /**
+     * Expand package/set meta-types into concrete garment types while preserving
+     * single set keys when an order explicitly stored a single set size.
+     */
+    public static function expandTargetGarmentTypes(array $targetTypes, array $existingSizes = []): array
+    {
+        $setExpansions = [
+            'uniform_set'   => ['uniform_top', 'uniform_bottom'],
+            'uniform_set_2' => ['uniform_2_top', 'uniform_2_bottom'],
+            'uniform_set_3' => ['uniform_3_top', 'uniform_3_bottom'],
+            'uniform_set_4' => ['uniform_4_top', 'uniform_4_bottom'],
+            'warmup_set'    => ['warmup_top', 'warmup_bottom'],
+            'warmup_set_2'  => ['warmup_2_top', 'warmup_2_bottom'],
+        ];
+
+        $expanded = [];
+        foreach ($targetTypes as $rawType) {
+            $t = trim((string) $rawType);
+            if ($t === '') {
+                continue;
+            }
+            if ($t === 'uniform_package_gold' || $t === 'uniform_package_silver') {
+                $expanded = array_merge($expanded, ['uniform_top', 'uniform_bottom', 'warmup_top', 'warmup_bottom', 'arm_sleeve', 'backpack']);
+            } elseif ($t === 'uniform_package_bronze') {
+                $expanded = array_merge($expanded, ['uniform_top', 'uniform_bottom', 'arm_sleeve', 'backpack']);
+            } elseif (isset($setExpansions[$t])) {
+                $splitKeys = $setExpansions[$t];
+                $hasSplitSize = isset($existingSizes[$splitKeys[0]]) || isset($existingSizes[$splitKeys[1]]);
+                $hasSetSize = isset($existingSizes[$t]);
+                if ($hasSplitSize && !$hasSetSize) {
+                    $expanded = array_merge($expanded, $splitKeys);
+                } else {
+                    $expanded[] = $t;
+                }
+            } else {
+                $expanded[] = $t;
+            }
+        }
+
+        return array_values(array_unique($expanded));
+    }
+
+    /**
+     * Reconcile an order item's saved sizes map against the current authoritative garment types
+     * on its StoreItem / DesignCatalog.
+     *
+     * - Drops stale piece keys that are no longer part of the package/item's current types.
+     * - Preserves exact matches and remaps numbered/legacy set slots (e.g. uniform_top <-> uniform_2_top,
+     *   warmup_set -> warmup_top/warmup_bottom).
+     * - Infers a sensible fallback size for newly-added package pieces (e.g. shirt_long) from the
+     *   athlete's matching body-region or predominant size in the same item.
+     *
+     * @param array<string|int, mixed> $sizesMap
+     * @param array<int, string> $targetTypes
+     * @return array<string, string>
+     */
+    public static function reconcileItemSizesToTypes(array $sizesMap, array $targetTypes, ?string $fallbackSingleSize = null): array
+    {
+        $cleanSizes = [];
+        foreach ($sizesMap as $k => $v) {
+            $val = is_scalar($v) ? trim((string) $v) : '';
+            if ($val !== '') {
+                $cleanSizes[(string) $k] = $val;
+            }
+        }
+
+        if (empty($cleanSizes) && $fallbackSingleSize !== null && trim($fallbackSingleSize) !== '') {
+            $cleanSizes['default'] = trim($fallbackSingleSize);
+        }
+
+        $expandedTarget = self::expandTargetGarmentTypes($targetTypes, $cleanSizes);
+        $sizedTypesList = DesignCatalog::sizedTypes();
+        $targetSizedTypes = array_values(array_intersect($expandedTarget, $sizedTypesList));
+
+        if (empty($targetSizedTypes)) {
+            return [];
+        }
+
+        if (empty($cleanSizes)) {
+            return [];
+        }
+
+        // Legacy single-size entry ('default' or numeric key only)
+        $nonLegacyKeys = array_filter(
+            array_keys($cleanSizes),
+            fn($k) => $k !== 'default' && !is_numeric($k)
+        );
+        if (empty($nonLegacyKeys)) {
+            $firstSize = reset($cleanSizes);
+            $reconciled = [];
+            foreach ($targetSizedTypes as $t) {
+                $reconciled[$t] = $firstSize;
+            }
+            return $reconciled;
+        }
+
+        $reconciled = [];
+        $usedSourceKeys = [];
+
+        // Pass 1: exact key match
+        foreach ($targetSizedTypes as $t) {
+            if (isset($cleanSizes[$t])) {
+                $reconciled[$t] = $cleanSizes[$t];
+                $usedSourceKeys[$t] = true;
+            }
+        }
+
+        // Pass 2: base-type match (numbered slots) and set <-> split fallbacks
+        $setToSplitMap = [
+            'uniform_top'      => ['uniform_set'],
+            'uniform_bottom'   => ['uniform_set'],
+            'uniform_2_top'    => ['uniform_set_2', 'uniform_set'],
+            'uniform_2_bottom' => ['uniform_set_2', 'uniform_set'],
+            'uniform_3_top'    => ['uniform_set_3', 'uniform_set'],
+            'uniform_3_bottom' => ['uniform_set_3', 'uniform_set'],
+            'uniform_4_top'    => ['uniform_set_4', 'uniform_set'],
+            'uniform_4_bottom' => ['uniform_set_4', 'uniform_set'],
+            'warmup_top'       => ['warmup_set'],
+            'warmup_bottom'    => ['warmup_set'],
+            'warmup_2_top'     => ['warmup_set_2', 'warmup_set'],
+            'warmup_2_bottom'  => ['warmup_set_2', 'warmup_set'],
+            'uniform_set'      => ['uniform_top', 'uniform_bottom'],
+            'uniform_set_2'    => ['uniform_2_top', 'uniform_2_bottom', 'uniform_top', 'uniform_bottom'],
+            'uniform_set_3'    => ['uniform_3_top', 'uniform_3_bottom', 'uniform_top', 'uniform_bottom'],
+            'uniform_set_4'    => ['uniform_4_top', 'uniform_4_bottom', 'uniform_top', 'uniform_bottom'],
+            'warmup_set'       => ['warmup_top', 'warmup_bottom'],
+            'warmup_set_2'     => ['warmup_2_top', 'warmup_2_bottom', 'warmup_top', 'warmup_bottom'],
+        ];
+
+        foreach ($targetSizedTypes as $t) {
+            if (isset($reconciled[$t])) {
+                continue;
+            }
+
+            $baseTarget = self::normalizeBaseGarmentType($t);
+            foreach ($cleanSizes as $srcKey => $srcVal) {
+                if (isset($usedSourceKeys[$srcKey])) {
+                    continue;
+                }
+                if (self::normalizeBaseGarmentType($srcKey) === $baseTarget) {
+                    $reconciled[$t] = $srcVal;
+                    $usedSourceKeys[$srcKey] = true;
+                    break;
+                }
+            }
+
+            if (!isset($reconciled[$t]) && isset($setToSplitMap[$t])) {
+                foreach ($setToSplitMap[$t] as $candKey) {
+                    if (isset($cleanSizes[$candKey])) {
+                        $reconciled[$t] = $cleanSizes[$candKey];
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Pass 3: infer fallback size for any newly-added piece type not present in the old order snapshot
+        $upperBodyTypes = [
+            'shirt_long', 'shirt_short', 'polo', 'hoodie', 'jacket',
+            'warmup_top', 'warmup_2_top', 'uniform_top', 'uniform_2_top',
+            'uniform_3_top', 'uniform_4_top', 'uniform_singlet',
+        ];
+        $lowerBodyTypes = [
+            'shorts', 'leggings', 'pants', 'warmup_bottom', 'warmup_2_bottom',
+            'uniform_bottom', 'uniform_2_bottom', 'uniform_3_bottom', 'uniform_4_bottom',
+        ];
+
+        $sizeCounts = array_count_values(array_values($cleanSizes));
+        arsort($sizeCounts);
+        $predominantSize = (string) array_key_first($sizeCounts);
+
+        $upperPriority = ['uniform_top', 'shirt_long', 'shirt_short', 'warmup_top', 'hoodie', 'jacket', 'polo', 'uniform_singlet', 'uniform_2_top', 'warmup_2_top'];
+        $lowerPriority = ['uniform_bottom', 'shorts', 'pants', 'leggings', 'warmup_bottom', 'uniform_2_bottom', 'warmup_2_bottom'];
+
+        foreach ($targetSizedTypes as $t) {
+            if (isset($reconciled[$t])) {
+                continue;
+            }
+
+            $inferred = null;
+            if (in_array($t, $upperBodyTypes, true)) {
+                foreach ($upperPriority as $cand) {
+                    if (isset($reconciled[$cand])) {
+                        $inferred = $reconciled[$cand];
+                        break;
+                    }
+                    if (isset($cleanSizes[$cand])) {
+                        $inferred = $cleanSizes[$cand];
+                        break;
+                    }
+                }
+            } elseif (in_array($t, $lowerBodyTypes, true)) {
+                foreach ($lowerPriority as $cand) {
+                    if (isset($reconciled[$cand])) {
+                        $inferred = $reconciled[$cand];
+                        break;
+                    }
+                    if (isset($cleanSizes[$cand])) {
+                        $inferred = $cleanSizes[$cand];
+                        break;
+                    }
+                }
+            }
+
+            $reconciled[$t] = $inferred ?? $predominantSize;
+        }
+
+        // Preserve canonical targetSizedTypes ordering
+        $ordered = [];
+        foreach ($targetSizedTypes as $t) {
+            if (isset($reconciled[$t])) {
+                $ordered[$t] = $reconciled[$t];
+            }
+        }
+
+        return $ordered;
     }
 
     /**

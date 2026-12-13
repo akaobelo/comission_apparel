@@ -1030,7 +1030,8 @@ class CoachController extends Controller
 
             $sizeChart = DesignCatalog::sizeChart();
             
-            $availableItems = $store->items()->with('designCatalog')->get()->map(function($item) {
+            $storeItems = $store->items()->with('designCatalog')->get();
+            $availableItems = $storeItems->map(function($item) {
                 $types = $item->types ?? [$item->type];
                 $sizedTypes = array_intersect($types, \App\Models\DesignCatalog::sizedTypes());
                 $imagePath = null;
@@ -1048,7 +1049,40 @@ class CoachController extends Controller
                 ];
             });
 
-            return view('coach.order_edit', compact('order', 'store', 'sizeChart', 'availableItems'));
+            $editableItems = [];
+            foreach (is_array($order->items_json) ? $order->items_json : [] as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                if (empty($item['components'])) {
+                    $itemId = isset($item['id']) && is_numeric($item['id']) ? (int) $item['id'] : null;
+                    $itemName = trim((string) ($item['name'] ?? ''));
+                    $storeItem = null;
+                    if ($itemId) {
+                        $storeItem = $storeItems->firstWhere('id', $itemId)
+                            ?? $storeItems->firstWhere('design_catalog_id', $itemId);
+                    }
+                    if (!$storeItem && $itemName !== '') {
+                        $storeItem = $storeItems->first(fn($si) => strcasecmp(trim((string) $si->name), $itemName) === 0);
+                    }
+                    $currentTypes = is_array($storeItem?->types) && !empty($storeItem->types)
+                        ? $storeItem->types
+                        : (is_array($storeItem?->designCatalog?->types) && !empty($storeItem->designCatalog->types)
+                            ? $storeItem->designCatalog->types
+                            : []);
+                    if (!empty($currentTypes)) {
+                        $item['types'] = $currentTypes;
+                        $item['sizes'] = \App\Services\ManufacturerExcelExportService::reconcileItemSizesToTypes(
+                            is_array($item['sizes'] ?? null) ? $item['sizes'] : [],
+                            $currentTypes,
+                            !empty($item['size']) ? (string) $item['size'] : null
+                        );
+                    }
+                }
+                $editableItems[] = $item;
+            }
+
+            return view('coach.order_edit', compact('order', 'store', 'sizeChart', 'availableItems', 'editableItems'));
         } else {
             // Direct Order
             if ($order->user_id !== $request->user()->id) abort(403);

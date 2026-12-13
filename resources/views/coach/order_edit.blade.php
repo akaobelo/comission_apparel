@@ -204,7 +204,7 @@
 <script>
 document.addEventListener('alpine:init', () => {
     Alpine.data('orderItemsEditor', () => ({
-        items: @json(is_array($order->items_json) ? $order->items_json : []),
+        items: @json($editableItems ?? (is_array($order->items_json) ? $order->items_json : [])),
         availableItems: @json($availableItems),
         newItemId: '',
         

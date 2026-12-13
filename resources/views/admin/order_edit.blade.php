@@ -112,7 +112,7 @@
                 <div>
                     <h3 class="text-sm font-black uppercase tracking-wider text-slate-700 mb-4 pb-2 border-b border-slate-200">Order Items</h3>
                     <div class="space-y-4">
-                        @foreach(is_array($order->items_json) ? $order->items_json : [] as $idx => $item)
+                        @foreach($editableItems ?? (is_array($order->items_json) ? $order->items_json : []) as $idx => $item)
                         <div class="p-4 bg-slate-50 border border-slate-200 rounded-xl">
                             <div class="flex items-start justify-between gap-4 flex-wrap">
                                 <div>
