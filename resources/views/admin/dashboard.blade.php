@@ -594,7 +594,7 @@
                                                         {{ $store->name }}
                                                     </a>
                                                     <div class="text-[11px] text-slate-500 mt-0.5 truncate">
-                                                        {{ $store->user?->name ?? 'Unknown' }} · <span class="font-medium text-slate-700">{{ $store->parentOrders->count() }} orders</span>
+                                                        {{ $store->user?->name ?? 'Unknown' }} · <span class="font-medium text-slate-700">{{ $store->unbatched_orders_count ?? 0 }} orders</span>
                                                     </div>
                                                 </div>
 
@@ -644,13 +644,13 @@
                                                             @csrf
                                                             <button type="submit" class="px-2.5 py-1 bg-white border border-slate-300 text-slate-500 text-[11px] font-bold rounded-md hover:bg-slate-100 transition-colors">Archive</button>
                                                         </form>
-                                                        @if($store->parentOrders->count() > 0)
-                                                        <form action="{{ route('admin.stores.finalize-batch', $store) }}" method="POST" onsubmit="return confirm('Finalize {{ $store->parentOrders->count() }} open order(s) for {{ addslashes($store->name) }} into a master production batch?')" class="inline-block m-0">
+                                                        @if(($store->unbatched_orders_count ?? 0) > 0)
+                                                        <form action="{{ route('admin.stores.finalize-batch', $store) }}" method="POST" onsubmit="return confirm('Finalize {{ $store->unbatched_orders_count ?? 0 }} open order(s) for {{ addslashes($store->name) }} into a master production batch?')" class="inline-block m-0">
                                                             @csrf
                                                             <button type="submit" class="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold rounded-md shadow-sm transition-colors whitespace-nowrap" title="Finalize Master Order">Finalize</button>
                                                         </form>
                                                         @endif
-                                                        @if($store->parentOrders->count() > 0)
+                                                        @if(($store->unbatched_orders_count ?? 0) > 0)
                                                         <a href="{{ route('admin.stores.export-manufacturer', $store) }}" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-md shadow-sm transition-colors whitespace-nowrap" title="Download Manufacturer Visual Excel (.xlsx)">📊 Visual Excel</a>
                                                         @endif
                                                         <a href="{{ route('admin.store.edit', ['store' => $store, 'return_to' => route('admin.dashboard', ['tab' => 'active_team_stores'])]) }}" class="px-2.5 py-1 bg-white border border-secondary text-secondary text-[11px] font-bold rounded-md hover:bg-secondary hover:text-white transition-colors">Edit</a>
@@ -1525,7 +1525,7 @@
                                         data-coach="{{ strtolower(addslashes(($store->user?->name ?? '') . ' ' . ($store->user?->organization ?? ''))) }}"
                                         data-search="{{ strtolower(($store->name ?? '') . ' ' . ($store->slug ?? '') . ' ' . ($store->user?->name ?? '') . ' ' . ($store->user?->organization ?? '') . ' ' . ($store->user?->email ?? '') . ' ' . ($store->user?->phone ?? '')) }}"
                                         data-date="{{ $store->created_at ? $store->created_at->timestamp : 0 }}"
-                                        data-orders="{{ $store->parentOrders->count() }}"
+                                        data-orders="{{ $store->unbatched_orders_count ?? 0 }}"
                                         data-deadline="{{ $store->order_deadline ? $store->order_deadline->timestamp : 0 }}"
                                         data-payment="{{ strtolower($store->payment_mode ?? 'in_house') }}"
                                         :class="selectedStoreIds.includes('{{ $store->id }}') ? 'bg-red-50/30' : ''"
@@ -1571,7 +1571,7 @@
                                         </td>
                                         <td class="px-5 py-4 text-center">
                                             <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-black bg-slate-100 text-slate-700">
-                                                {{ $store->parentOrders->count() }} orders
+                                                {{ $store->unbatched_orders_count ?? 0 }} orders
                                             </span>
                                         </td>
                                         <td class="px-5 py-4">
@@ -1608,13 +1608,13 @@
                                                     <span>View Store</span>
                                                     <svg class="w-3.5 h-3.5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
                                                 </a>
-                                                @if($store->parentOrders->count() > 0)
-                                                <form action="{{ route('admin.stores.finalize-batch', $store) }}" method="POST" onsubmit="return confirm('Finalize {{ $store->parentOrders->count() }} open order(s) for {{ addslashes($store->name) }} into a master production batch?')" class="inline-block m-0">
+                                                @if(($store->unbatched_orders_count ?? 0) > 0)
+                                                <form action="{{ route('admin.stores.finalize-batch', $store) }}" method="POST" onsubmit="return confirm('Finalize {{ $store->unbatched_orders_count ?? 0 }} open order(s) for {{ addslashes($store->name) }} into a master production batch?')" class="inline-block m-0">
                                                     @csrf
                                                     <button type="submit" class="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm whitespace-nowrap" title="Finalize Master Order">Finalize</button>
                                                 </form>
                                                 @endif
-                                                @if($store->parentOrders->count() > 0)
+                                                @if(($store->unbatched_orders_count ?? 0) > 0)
                                                 <a href="{{ route('admin.stores.export-manufacturer', $store) }}" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm whitespace-nowrap" title="Download Manufacturer Visual Excel (.xlsx)">📊 Visual Excel</a>
                                                 @endif
                                                 <a href="{{ route('admin.store.edit', ['store' => $store, 'return_to' => route('admin.dashboard', ['tab' => 'active_team_stores'])]) }}" class="px-3.5 py-1.5 bg-white border border-secondary text-secondary text-xs font-bold rounded-lg hover:bg-secondary hover:text-white transition-colors">Edit</a>
@@ -2954,7 +2954,7 @@
                             <label class="block text-xs font-black uppercase tracking-wider text-slate-700 mb-1.5">Hero Athlete Image / Banner</label>
                             @if(!empty($landingSettings['hero_banner_image']))
                                 <div class="mb-3 rounded-lg overflow-hidden border border-slate-200 inline-block bg-black p-1">
-                                    <img src="{{ $landingSettings['hero_banner_image'] }}" class="h-28 w-auto object-contain">
+                                    <img loading="lazy" src="{{ $landingSettings['hero_banner_image'] }}" class="h-28 w-auto object-contain">
                                 </div>
                             @endif
                             <input type="file" name="hero_banner_image" accept="image/*" class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-black file:uppercase file:bg-slate-900 file:text-white hover:file:bg-slate-700 cursor-pointer">
@@ -3129,7 +3129,7 @@
                                         <span class="text-[10px] font-mono bg-slate-200 px-2 py-0.5 rounded text-slate-700">Digital Concept</span>
                                     </div>
                                     <div class="bg-slate-900 p-2 rounded-lg flex items-center justify-center h-28 overflow-hidden">
-                                        <img src="{{ $landingSettings['team_store_step_1_image'] ?? asset('images/design.jpeg') }}" class="h-full w-auto object-contain" onerror="this.src='{{ asset('images/design.jpeg') }}'">
+                                        <img loading="lazy" src="{{ $landingSettings['team_store_step_1_image'] ?? asset('images/design.jpeg') }}" class="h-full w-auto object-contain" onerror="this.src='{{ asset('images/design.jpeg') }}'">
                                     </div>
                                     <label class="block text-[11px] font-bold text-slate-600">Replace Image:</label>
                                     <input type="file" name="team_store_step_1_image" accept="image/*" class="w-full text-xs text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-bold file:uppercase file:bg-slate-900 file:text-white">
@@ -3142,7 +3142,7 @@
                                         <span class="text-[10px] font-mono bg-slate-200 px-2 py-0.5 rounded text-slate-700">Online Storefront</span>
                                     </div>
                                     <div class="bg-slate-900 p-2 rounded-lg flex items-center justify-center h-28 overflow-hidden">
-                                        <img src="{{ $landingSettings['team_store_step_2_image'] ?? asset('images/team store.png') }}" class="h-full w-auto object-contain" onerror="this.src='{{ asset('images/team store.png') }}'">
+                                        <img loading="lazy" src="{{ $landingSettings['team_store_step_2_image'] ?? asset('images/team store.png') }}" class="h-full w-auto object-contain" onerror="this.src='{{ asset('images/team store.png') }}'">
                                     </div>
                                     <label class="block text-[11px] font-bold text-slate-600">Replace Image:</label>
                                     <input type="file" name="team_store_step_2_image" accept="image/*" class="w-full text-xs text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-bold file:uppercase file:bg-slate-900 file:text-white">
@@ -3155,7 +3155,7 @@
                                         <span class="text-[10px] font-mono bg-slate-200 px-2 py-0.5 rounded text-slate-700">Coach Dashboard</span>
                                     </div>
                                     <div class="bg-slate-900 p-2 rounded-lg flex items-center justify-center h-28 overflow-hidden">
-                                        <img src="{{ $landingSettings['team_store_step_3_image'] ?? asset('images/direct order.jpeg') }}" class="h-full w-auto object-contain" onerror="this.src='{{ asset('images/direct order.jpeg') }}'">
+                                        <img loading="lazy" src="{{ $landingSettings['team_store_step_3_image'] ?? asset('images/direct order.jpeg') }}" class="h-full w-auto object-contain" onerror="this.src='{{ asset('images/direct order.jpeg') }}'">
                                     </div>
                                     <label class="block text-[11px] font-bold text-slate-600">Replace Image:</label>
                                     <input type="file" name="team_store_step_3_image" accept="image/*" class="w-full text-xs text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-bold file:uppercase file:bg-slate-900 file:text-white">
@@ -3168,7 +3168,7 @@
                                         <span class="text-[10px] font-mono bg-slate-200 px-2 py-0.5 rounded text-slate-700">Production Craft</span>
                                     </div>
                                     <div class="bg-slate-900 p-2 rounded-lg flex items-center justify-center h-28 overflow-hidden">
-                                        <img src="{{ $landingSettings['team_store_step_4_image'] ?? asset('images/week production.jpeg') }}" class="h-full w-auto object-contain" onerror="this.src='{{ asset('images/week production.jpeg') }}'">
+                                        <img loading="lazy" src="{{ $landingSettings['team_store_step_4_image'] ?? asset('images/week production.jpeg') }}" class="h-full w-auto object-contain" onerror="this.src='{{ asset('images/week production.jpeg') }}'">
                                     </div>
                                     <label class="block text-[11px] font-bold text-slate-600">Replace Image:</label>
                                     <input type="file" name="team_store_step_4_image" accept="image/*" class="w-full text-xs text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-bold file:uppercase file:bg-slate-900 file:text-white">
@@ -3181,7 +3181,7 @@
                                         <span class="text-[10px] font-mono bg-slate-200 px-2 py-0.5 rounded text-slate-700">Admin Operations</span>
                                     </div>
                                     <div class="bg-slate-900 p-2 rounded-lg flex items-center justify-center h-28 overflow-hidden">
-                                        <img src="{{ $landingSettings['team_store_step_5_image'] ?? asset('images/5.jpeg') }}" class="h-full w-auto object-contain" onerror="this.src='{{ asset('images/5.jpeg') }}'">
+                                        <img loading="lazy" src="{{ $landingSettings['team_store_step_5_image'] ?? asset('images/5.jpeg') }}" class="h-full w-auto object-contain" onerror="this.src='{{ asset('images/5.jpeg') }}'">
                                     </div>
                                     <label class="block text-[11px] font-bold text-slate-600">Replace Image:</label>
                                     <input type="file" name="team_store_step_5_image" accept="image/*" class="w-full text-xs text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-[11px] file:font-bold file:uppercase file:bg-slate-900 file:text-white">
@@ -3314,7 +3314,7 @@
                                 <label class="block text-xs font-black uppercase tracking-wider text-slate-700 mb-1.5">Phase 1: 3D Digital Mockup Image</label>
                                 @if(!empty($landingSettings['proof_concept_image']))
                                     <div class="mb-2 bg-slate-900 p-2 rounded-lg inline-block">
-                                        <img src="{{ $landingSettings['proof_concept_image'] }}" class="h-24 w-auto object-contain">
+                                        <img loading="lazy" src="{{ $landingSettings['proof_concept_image'] }}" class="h-24 w-auto object-contain">
                                     </div>
                                 @endif
                                 <input type="file" name="proof_concept_image" accept="image/*" class="w-full text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:uppercase file:bg-slate-800 file:text-white">
@@ -3324,7 +3324,7 @@
                                 <label class="block text-xs font-black uppercase tracking-wider text-slate-700 mb-1.5">Phase 2: Finished Sublimated Jersey Image</label>
                                 @if(!empty($landingSettings['proof_reality_image']))
                                     <div class="mb-2 bg-slate-900 p-2 rounded-lg inline-block">
-                                        <img src="{{ $landingSettings['proof_reality_image'] }}" class="h-24 w-auto object-contain">
+                                        <img loading="lazy" src="{{ $landingSettings['proof_reality_image'] }}" class="h-24 w-auto object-contain">
                                     </div>
                                 @endif
                                 <input type="file" name="proof_reality_image" accept="image/*" class="w-full text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:uppercase file:bg-secondary file:text-white">
@@ -3438,7 +3438,7 @@
                     <div x-data="{ editModal: false }" class="flex flex-col">
                         <div class="flex items-center gap-4 px-4 py-3 hover:bg-slate-50">
                             @if($collection->image_path)
-                                <img src="{{ $collection->image_path }}" class="w-16 h-12 object-cover rounded shadow-sm border border-slate-200">
+                                <img loading="lazy" src="{{ $collection->image_path }}" class="w-16 h-12 object-cover rounded shadow-sm border border-slate-200">
                             @else
                                 <div class="w-16 h-12 bg-slate-200 rounded flex items-center justify-center text-slate-400 text-xs shadow-sm border border-slate-200">No Img</div>
                             @endif
@@ -3595,7 +3595,7 @@
                     <div x-data="{ editArticleModal: false }" class="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-50/80 transition-colors">
                         <div class="flex items-center gap-4">
                             @if($article->cover_image)
-                                <img src="{{ $article->cover_image }}" class="w-20 h-14 object-cover rounded-lg border border-slate-200 shadow-sm shrink-0">
+                                <img loading="lazy" src="{{ $article->cover_image }}" class="w-20 h-14 object-cover rounded-lg border border-slate-200 shadow-sm shrink-0">
                             @else
                                 <div class="w-20 h-14 bg-slate-200 rounded-lg flex items-center justify-center text-slate-400 text-xs font-bold shrink-0">No Img</div>
                             @endif
@@ -3956,15 +3956,14 @@
                         <tbody class="divide-y divide-slate-100">
                             @forelse($salesReps as $rep)
                                 @php
-                                    $repOrders = $rep->salesRepOrders ?? collect();
-                                    $totalEarned = $repOrders->sum(fn($o) => (float)$o->rep_commission_earned);
-                                    $pendingEarned = $repOrders->where('commission_status', 'pending')->sum(fn($o) => (float)$o->rep_commission_earned);
+                                    $totalEarned = (float) ($rep->total_commission_earned ?? 0);
+                                    $pendingEarned = (float) ($rep->pending_commission_earned ?? 0);
                                 @endphp
                                 <tr class="hover:bg-slate-50 transition-colors">
                                     <td class="px-6 py-4">
                                         <div class="flex items-center gap-3">
                                             @if($rep->profile_image_url)
-                                                <img src="{{ $rep->profile_image_url }}" alt="{{ $rep->name }}" class="w-9 h-9 rounded-lg object-cover border border-slate-200 shadow-xs flex-shrink-0">
+                                                <img loading="lazy" src="{{ $rep->profile_image_url }}" alt="{{ $rep->name }}" class="w-9 h-9 rounded-lg object-cover border border-slate-200 shadow-xs flex-shrink-0">
                                             @else
                                                 <div class="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
                                                     {{ strtoupper(substr($rep->first_name ?: 'S', 0, 1) . substr($rep->last_name ?: 'P', 0, 1)) }}
@@ -4070,7 +4069,7 @@
                             
                             <!-- When a photo has been cropped & converted to WebP -->
                             <div x-show="createRepAvatarPreview" class="flex items-center gap-3 p-2.5 bg-slate-50 border border-slate-200 rounded-xl" style="display: none;">
-                                <img :src="createRepAvatarPreview" alt="Cropped avatar preview" class="w-14 h-14 rounded-xl object-cover border border-slate-300 shadow-xs flex-shrink-0">
+                                <img loading="lazy" :src="createRepAvatarPreview" alt="Cropped avatar preview" class="w-14 h-14 rounded-xl object-cover border border-slate-300 shadow-xs flex-shrink-0">
                                 <div class="flex-1 min-w-0">
                                     <span class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded">
                                         <svg class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
@@ -4168,10 +4167,10 @@
                             <!-- Current avatar or newly cropped preview -->
                             <div class="flex items-center gap-3 mb-2">
                                 <template x-if="editRepAvatarPreview">
-                                    <img :src="editRepAvatarPreview" alt="Cropped avatar preview" class="w-12 h-12 rounded-xl object-cover border border-slate-300 shadow-xs flex-shrink-0">
+                                    <img loading="lazy" :src="editRepAvatarPreview" alt="Cropped avatar preview" class="w-12 h-12 rounded-xl object-cover border border-slate-300 shadow-xs flex-shrink-0">
                                 </template>
                                 <template x-if="!editRepAvatarPreview && activeEditRep?.avatar_url">
-                                    <img :src="activeEditRep.avatar_url" alt="Current avatar" class="w-12 h-12 rounded-xl object-cover border border-slate-300 shadow-xs flex-shrink-0">
+                                    <img loading="lazy" :src="activeEditRep.avatar_url" alt="Current avatar" class="w-12 h-12 rounded-xl object-cover border border-slate-300 shadow-xs flex-shrink-0">
                                 </template>
                                 <template x-if="!editRepAvatarPreview && !activeEditRep?.avatar_url">
                                     <div class="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 text-slate-400 flex items-center justify-center font-bold text-xs flex-shrink-0">
@@ -4353,15 +4352,14 @@
                         <tbody class="divide-y divide-slate-100">
                             @forelse($archivedSalesReps as $rep)
                                 @php
-                                    $repOrders = $rep->salesRepOrders ?? collect();
-                                    $totalEarned = $repOrders->sum(fn($o) => (float)$o->rep_commission_earned);
-                                    $pendingEarned = $repOrders->where('commission_status', 'pending')->sum(fn($o) => (float)$o->rep_commission_earned);
+                                    $totalEarned = (float) ($rep->total_commission_earned ?? 0);
+                                    $pendingEarned = (float) ($rep->pending_commission_earned ?? 0);
                                 @endphp
                                 <tr class="hover:bg-slate-50 transition-colors bg-slate-50/40">
                                     <td class="px-6 py-4">
                                         <div class="flex items-center gap-3">
                                             @if($rep->profile_image_url)
-                                                <img src="{{ $rep->profile_image_url }}" alt="{{ $rep->name }}" class="w-9 h-9 rounded-lg object-cover border border-slate-200 shadow-xs flex-shrink-0 grayscale">
+                                                <img loading="lazy" src="{{ $rep->profile_image_url }}" alt="{{ $rep->name }}" class="w-9 h-9 rounded-lg object-cover border border-slate-200 shadow-xs flex-shrink-0 grayscale">
                                             @else
                                                 <div class="w-9 h-9 rounded-lg bg-slate-400 text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
                                                     {{ strtoupper(substr($rep->first_name ?: 'S', 0, 1) . substr($rep->last_name ?: 'P', 0, 1)) }}
@@ -4496,7 +4494,7 @@
                         @foreach($testimonials as $testimonial)
                         <div x-data="{ editModal: false }" class="p-5 hover:bg-slate-50 flex gap-4 transition-colors">
                             @if($testimonial->image_path)
-                                <img src="{{ $testimonial->image_path }}" alt="Photo" class="w-12 h-12 rounded-full object-cover shrink-0 border border-slate-200">
+                                <img loading="lazy" src="{{ $testimonial->image_path }}" alt="Photo" class="w-12 h-12 rounded-full object-cover shrink-0 border border-slate-200">
                             @else
                                 <div class="w-12 h-12 rounded-full bg-slate-200 flex items-center justify-center shrink-0 border border-slate-300 text-slate-400">
                                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
@@ -4686,9 +4684,9 @@
                                     <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8h16M4 16h16"/></svg>
                                 </div>
                                 @if($chart->image_paths && count($chart->image_paths) > 0)
-                                    <img src="{{ $chart->image_paths[0] }}" alt="Sizing Chart" class="w-16 h-16 rounded object-cover shrink-0 border border-slate-200">
+                                    <img loading="lazy" src="{{ $chart->image_paths[0] }}" alt="Sizing Chart" class="w-16 h-16 rounded object-cover shrink-0 border border-slate-200">
                                 @elseif($chart->image_path)
-                                    <img src="{{ $chart->image_path }}" alt="Sizing Chart" class="w-16 h-16 rounded object-cover shrink-0 border border-slate-200">
+                                    <img loading="lazy" src="{{ $chart->image_path }}" alt="Sizing Chart" class="w-16 h-16 rounded object-cover shrink-0 border border-slate-200">
                                 @endif
                                 <div class="flex-1">
                                     <div class="flex items-start justify-between gap-4">
@@ -4774,7 +4772,7 @@
                                                             <template x-for="(imgPath, idx) in images" :key="imgPath">
                                                                 <div class="relative group block w-16 h-16 bg-white rounded-md border border-slate-200 shadow-sm">
                                                                     <input type="hidden" name="existing_images[]" :value="imgPath">
-                                                                    <img :src="imgPath" class="w-full h-full object-cover rounded-md">
+                                                                    <img loading="lazy" :src="imgPath" class="w-full h-full object-cover rounded-md">
 
                                                                     <div class="absolute inset-0 bg-slate-900/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center rounded-md">
                                                                         <div class="flex gap-1 mb-1">
@@ -5027,7 +5025,7 @@
                                 </div>
 
                                 @if($agent->image_path)
-                                    <img src="{{ $agent->image_path }}" alt="{{ $agent->name }}" class="w-12 h-12 rounded-full object-cover shrink-0">
+                                    <img loading="lazy" src="{{ $agent->image_path }}" alt="{{ $agent->name }}" class="w-12 h-12 rounded-full object-cover shrink-0">
                                 @else
                                     <div class="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-500 shrink-0 border border-slate-200">
                                         {{ substr($agent->name, 0, 1) }}

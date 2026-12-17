@@ -217,7 +217,7 @@ if (!isset($typeOptions)) {
                 </div>
                 @if($collection->image_path)
                     <div class="w-12 h-12 rounded-lg bg-slate-200 overflow-hidden flex-shrink-0">
-                        <img src="{{ $collection->image_path }}" class="w-full h-full object-cover">
+                        <img loading="lazy" src="{{ $collection->image_path }}" class="w-full h-full object-cover">
                     </div>
                 @else
                     <div class="w-12 h-12 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center flex-shrink-0">
@@ -417,7 +417,7 @@ if (!isset($typeOptions)) {
                             @endphp
                             @if($imageSrc)
                                 <div class="w-12 h-16 rounded overflow-hidden flex-shrink-0 border border-slate-200">
-                                    <img src="{{ asset($imageSrc) }}" class="w-full h-full object-cover">
+                                    <img loading="lazy" src="{{ asset($imageSrc) }}" class="w-full h-full object-cover">
                                 </div>
                             @else
                                 <div class="w-12 h-16 rounded bg-slate-100 border border-slate-200 flex items-center justify-center flex-shrink-0">
@@ -584,7 +584,7 @@ if (!isset($typeOptions)) {
                                                     <template x-for="(imgPath, idx) in images" :key="imgPath">
                                                         <div class="relative group block w-16 h-16 bg-white rounded-md border border-slate-200 shadow-sm">
                                                             <input type="hidden" name="existing_images[]" :value="imgPath">
-                                                            <img :src="imgPath" class="w-full h-full object-cover rounded-md">
+                                                            <img loading="lazy" :src="imgPath" class="w-full h-full object-cover rounded-md">
 
                                                             <div class="absolute inset-0 bg-slate-900/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center rounded-md">
                                                                 <div class="flex gap-1 mb-1">

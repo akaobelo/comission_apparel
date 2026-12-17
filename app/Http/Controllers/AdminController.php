@@ -204,9 +204,9 @@ class AdminController extends Controller
         // Production orders (in production status)
         $activeStoresQuery = TeamStore::whereIn('status', ['approved', 'submitted_to_admin'])
             ->where('is_archived', false)
-            ->with(['user', 'parentOrders' => function($q) {
-                $q->select('id', 'team_store_id')
-                  ->whereNull('batch_id')
+            ->with(['user'])
+            ->withCount(['parentOrders as unbatched_orders_count' => function($q) {
+                $q->whereNull('batch_id')
                   ->where('is_archived', false)
                   ->where('status', '!=', 'Pending Payment');
             }]);
@@ -284,7 +284,7 @@ class AdminController extends Controller
         $finalizedDirectOrderBatches = ParentOrder::whereIn('batch_id', $finalizedDirectBatchIds->pluck('batch_id'))
             ->where('is_archived', false)
             ->whereNotIn('status', ['Pending', 'Pending Payment', 'Draft'])
-            ->with(['user', 'teamStore'])
+            ->with(['user', 'teamStore', 'teamStore.items'])
             ->get()
             ->groupBy('batch_id');
 
@@ -350,7 +350,7 @@ class AdminController extends Controller
 
         $archivedOrderBatches = ParentOrder::whereIn('batch_id', $archivedBatchIds->pluck('batch_id'))
             ->where('is_archived', true)
-            ->with(['user', 'teamStore'])
+            ->with(['user', 'teamStore', 'teamStore.items'])
             ->latest('updated_at')
             ->get()
             ->groupBy('batch_id')
@@ -475,17 +475,19 @@ class AdminController extends Controller
 
         $salesAgents = SalesAgent::orderBy('sort_order', 'asc')->get();
 
+        $landingSettings = SiteSetting::all()->pluck('value', 'key');
+
         $heroSettings = [
-            'subtitle'   => \App\Models\SiteSetting::where('key', 'hero_subtitle')->value('value') ?? 'Premium armor tailored for programs that demand greatness. Built for the modern athlete, delivered with lightning speed.',
-            'media_path' => \App\Models\SiteSetting::where('key', 'hero_media_path')->value('value'),
-            'media_type' => \App\Models\SiteSetting::where('key', 'hero_media_type')->value('value') ?? 'image',
+            'subtitle'   => $landingSettings->get('hero_subtitle') ?? 'Premium armor tailored for programs that demand greatness. Built for the modern athlete, delivered with lightning speed.',
+            'media_path' => $landingSettings->get('hero_media_path'),
+            'media_type' => $landingSettings->get('hero_media_type') ?? 'image',
         ];
 
         $campaignStores = TeamStore::whereHas('user', function($q) {
             $q->where('role', 'admin');
         })->withCount('items')->latest()->get();
 
-        $globalSalesSummary = \Illuminate\Support\Facades\Cache::remember('admin_global_sales_summary', 300, function() {
+        $globalSalesSummary = \Illuminate\Support\Facades\Cache::remember('admin_global_sales_summary', 1800, function() {
             // Optimize memory by plucking store IDs via distinct SQL query only when computing cache
             $storeIds = \App\Models\ParentOrder::whereIn('status', ['In Production', 'Shipped', 'Delivered', 'Processing', 'Completed'])
                 ->whereNotNull('team_store_id')
@@ -538,24 +540,25 @@ class AdminController extends Controller
         });
 
         $newsArticles = NewsArticle::orderBy('sort_order', 'asc')->orderBy('published_at', 'desc')->get();
-        $landingSettings = SiteSetting::all()->pluck('value', 'key');
-        
+
         $salesReps = User::whereIn('role', ['sales_rep', 'partner', 'agent'])
             ->where(function ($q) {
                 $q->whereNull('status')->orWhere('status', '!=', 'archived');
             })
             ->withCount(['assignedClients', 'salesRepTeamStores', 'salesRepOrders'])
-            ->with(['salesRepOrders' => function($q) {
-                $q->select('id', 'sales_rep_id', 'rep_commission_earned', 'commission_status');
-            }])
+            ->withSum('salesRepOrders as total_commission_earned', 'rep_commission_earned')
+            ->withSum(['salesRepOrders as pending_commission_earned' => function($q) {
+                $q->where('commission_status', 'pending');
+            }], 'rep_commission_earned')
             ->get();
 
         $archivedSalesReps = User::whereIn('role', ['sales_rep', 'partner', 'agent'])
             ->where('status', 'archived')
             ->withCount(['assignedClients', 'salesRepTeamStores', 'salesRepOrders'])
-            ->with(['salesRepOrders' => function($q) {
-                $q->select('id', 'sales_rep_id', 'rep_commission_earned', 'commission_status');
-            }])
+            ->withSum('salesRepOrders as total_commission_earned', 'rep_commission_earned')
+            ->withSum(['salesRepOrders as pending_commission_earned' => function($q) {
+                $q->where('commission_status', 'pending');
+            }], 'rep_commission_earned')
             ->get();
 
         return view('admin.dashboard', compact(
