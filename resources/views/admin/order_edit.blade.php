@@ -112,7 +112,7 @@
                 <div>
                     <h3 class="text-sm font-black uppercase tracking-wider text-slate-700 mb-4 pb-2 border-b border-slate-200">Order Items</h3>
                     <div class="space-y-4">
-                        @foreach(is_array($order->items_json) ? $order->items_json : [] as $idx => $item)
+                        @foreach($editableItems ?? (is_array($order->items_json) ? $order->items_json : []) as $idx => $item)
                         <div class="p-4 bg-slate-50 border border-slate-200 rounded-xl">
                             <div class="flex items-start justify-between gap-4 flex-wrap">
                                 <div>
@@ -155,9 +155,12 @@
                                     <div>
                                         <label class="block text-[10px] font-black uppercase text-slate-500 mb-1">Gender / Cut</label>
                                         @php
-                                            $itemGender = $item['gender'] ?? $order->gender ?? 'Mens / Boys';
+                                            $itemTypesList = is_array($item['types'] ?? null) ? $item['types'] : (!empty($item['type']) ? [$item['type']] : []);
+                                            $isNonSizedEditItem = \App\Models\StoreItem::isPurelyNonSizedTypes($itemTypesList, !empty($item['components']));
+                                            $itemGender = $isNonSizedEditItem ? 'Unisex' : ($item['gender'] ?? $order->gender ?? 'Unisex');
                                         @endphp
                                         <select name="items[{{ $idx }}][gender]" class="bg-white border border-slate-300 rounded px-3 py-2 text-sm text-slate-900 focus:border-primary focus:outline-none shadow-sm min-w-[120px]">
+                                            <option value="Unisex" {{ in_array($itemGender, ['Unisex', 'N/A', '']) ? 'selected' : '' }}>Unisex / One Size</option>
                                             <option value="Mens / Boys" {{ in_array($itemGender, ['Mens / Boys', 'Male']) ? 'selected' : '' }}>Men's / Boy's</option>
                                             <option value="Womens / Girls" {{ in_array($itemGender, ['Womens / Girls', 'Female']) ? 'selected' : '' }}>Women's / Girl's</option>
                                         </select>

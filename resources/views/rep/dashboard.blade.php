@@ -540,6 +540,8 @@
                 'show_url'             => route('rep.inquiries.show', $lead),
                 'status_url'           => route('rep.inquiries.lead-status', $lead),
                 'comment_url'          => route('rep.inquiries.comments.store', $lead),
+                'delete_url'           => route('rep.inquiries.delete', $lead),
+                'deleting'             => false,
                 'comments_open'        => false,
                 'new_comment'          => '',
                 'posting_comment'      => false,
@@ -649,6 +651,41 @@
                 } finally {
                     lead.posting_comment = false;
                 }
+            },
+            async deleteLead(lead) {
+                if (lead.deleting) return;
+                if (!confirm('Permanently delete the lead \u0022' + lead.organization_name + '\u0022 and all of its notes? This cannot be undone.')) return;
+                lead.deleting = true;
+                try {
+                    const res = await fetch(lead.delete_url, {
+                        method: 'DELETE',
+                        headers: {
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                        }
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (res.ok && data.success) {
+                        this.leads = this.leads.filter(l => l.id !== lead.id);
+                    } else {
+                        alert('Unable to delete this lead. Please try again.');
+                        lead.deleting = false;
+                    }
+                } catch (e) {
+                    console.error(e);
+                    alert('Unable to delete this lead. Please try again.');
+                    lead.deleting = false;
+                }
+            },
+            exportLeads() {
+                const base = '{{ route('rep.inquiries.export') }}';
+                const isFiltered = this.statusFilter !== 'all' || this.searchQuery.trim() !== '';
+                if (isFiltered) {
+                    if (this.filteredLeads.length === 0) { alert('No leads match your current filter to export.'); return; }
+                    window.location.href = base + '?ids=' + this.filteredLeads.map(l => l.id).join(',');
+                } else {
+                    window.location.href = base;
+                }
             }
          }">
         <div class="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
@@ -662,6 +699,12 @@
                     <p class="text-xs text-slate-500 mt-0.5">Manage website inquiries and manually added campaign or referral leads from first contact through order placement.</p>
                 </div>
                 <div class="flex items-center gap-2.5 flex-wrap">
+                    <button type="button" id="export-leads-btn" @click="exportLeads()" :disabled="leads.length === 0"
+                            :title="(statusFilter !== 'all' || searchQuery.trim() !== '') ? 'Exports only the leads matching your current filter/search' : 'Exports all your leads'"
+                            class="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-black uppercase tracking-wider rounded-lg shadow-sm transition-colors cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                        <span x-text="(statusFilter !== 'all' || searchQuery.trim() !== '') ? 'Export Filtered (' + filteredLeads.length + ')' : 'Export to Excel'">Export to Excel</span>
+                    </button>
                     <button type="button" @click="addLeadModalOpen = true" class="inline-flex items-center gap-2 px-4 py-2 bg-secondary hover:bg-[#a11825] text-white text-xs font-black uppercase tracking-wider rounded-lg shadow-sm transition-colors cursor-pointer">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"/></svg>
                         Add A New Lead
@@ -790,6 +833,12 @@
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
                                     Expand Lead
                                 </a>
+
+                                <button type="button" @click="deleteLead(lead)" :disabled="lead.deleting" :id="'delete-lead-' + lead.id"
+                                        class="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-white hover:bg-red-50 disabled:opacity-50 text-red-600 border border-red-200 hover:border-red-300 text-xs font-black uppercase tracking-wider rounded-lg transition-colors cursor-pointer">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                    <span x-text="lead.deleting ? 'Deleting...' : 'Delete Lead'"></span>
+                                </button>
                             </div>
                         </div>
 

@@ -1135,7 +1135,7 @@
                 </div>
                 <div class="flex items-center gap-3.5 pt-4 border-t border-slate-200">
                     @if($testimonial->image_path)
-                        <img src="{{ $testimonial->image_path }}" alt="{{ $testimonial->client_name }}" class="w-10 h-10 rounded-full object-cover shrink-0 border border-slate-300">
+                        <img src="{{ $testimonial->image_path }}" alt="{{ $testimonial->client_name }}" loading="lazy" decoding="async" class="w-10 h-10 rounded-full object-cover shrink-0 border border-slate-300">
                     @else
                         <div class="w-10 h-10 rounded-full bg-[#cd202c] text-white flex items-center justify-center font-black text-sm shrink-0 shadow-sm">
                             {{ substr($testimonial->client_name, 0, 1) }}

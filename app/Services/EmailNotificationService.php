@@ -136,6 +136,15 @@ class EmailNotificationService
                 return (float) ($order->total_paid > 0 ? $order->total_paid : $order->getCalculatedSubtotal());
             });
 
+            $directPayModeLabel = match($coach?->getEffectivePaymentMode($firstOrder?->teamStore) ?? 'in_house') {
+                'check'  => 'Pay by Check (Direct Order)',
+                'online' => 'Paid Online — Credit Card (Direct Order)',
+                default  => 'Cash Collection — Paid Online (Direct Order)',
+            };
+            if ($firstOrder?->payment_status === 'not_applicable') {
+                $directPayModeLabel = 'Pay by Check (Direct Order)';
+            }
+
             $orderData = [
                 'type_label'        => 'Finalized Direct Order',
                 'batch_or_order_id' => $batchId ? substr($batchId, 0, 8) : ($firstOrder->batch_id ? substr($firstOrder->batch_id, 0, 8) : "#{$firstOrder->id}"),
@@ -147,7 +156,7 @@ class EmailNotificationService
                 'order_count'       => $orderCount,
                 'total_items'       => $totalItems,
                 'total_revenue'     => $totalRevenue,
-                'payment_mode'      => 'Paid Online (Direct Order)',
+                'payment_mode'      => $directPayModeLabel,
                 'sales_rep_name'    => $salesRep?->name,
                 'action_url'        => config('app.url') . '/admin/dashboard',
             ];

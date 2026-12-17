@@ -136,6 +136,52 @@
                                 @error('sales_rep')<p class="text-red-500 text-xs mt-1 font-bold">{{ $message }}</p>@enderror
                             </div>
 
+                            @if(!$isRep)
+                                @php
+                                    $coachActiveStore = $user->teamStores()->where('is_archived', false)->latest()->first();
+                                    $effectiveCoachPaymentMode = old('payment_mode', $coachActiveStore?->payment_mode ?? ($user->payment_mode ?? 'in_house'));
+                                @endphp
+                                <div class="md:col-span-2 p-4 bg-slate-50 border border-slate-200 rounded-xl">
+                                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                        <div class="flex items-center gap-2">
+                                            <label class="block text-xs font-black uppercase tracking-wider text-slate-900">Payment Collection Method (Super Admin Only)</label>
+                                            @if(!$coachActiveStore)
+                                                <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-slate-200 text-slate-700 border border-slate-300">No Active Store</span>
+                                            @endif
+                                        </div>
+                                        @if($effectiveCoachPaymentMode === 'online')
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                                Online Credit Card Active
+                                            </span>
+                                        @elseif($effectiveCoachPaymentMode === 'check')
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-800 border border-blue-200">
+                                                Pay by Check Active (Payment Waived)
+                                            </span>
+                                        @else
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
+                                                Cash Collection Active
+                                            </span>
+                                        @endif
+                                    </div>
+                                    <select name="payment_mode" class="w-full bg-white border border-slate-300 rounded-lg px-4 py-3 text-slate-900 font-bold focus:border-primary focus:outline-none shadow-sm">
+                                        <option value="in_house" {{ $effectiveCoachPaymentMode === 'in_house' ? 'selected' : '' }}>💵 Cash Collection (In-House by Coach)</option>
+                                        <option value="online" {{ $effectiveCoachPaymentMode === 'online' ? 'selected' : '' }}>💳 Online Credit Card Payment (Stripe Checkout)</option>
+                                        <option value="check" {{ $effectiveCoachPaymentMode === 'check' ? 'selected' : '' }}>📑 Pay by Check (School PO / Payment Requirements Waived)</option>
+                                    </select>
+                                    <p class="text-[11px] text-slate-500 mt-2 leading-relaxed">
+                                        @if(!$coachActiveStore)
+                                            This coach does not currently have a team store. The selected payment method applies immediately to their <strong>Direct Orders</strong> and will carry over if they create a store later.<br>
+                                        @else
+                                            Applies to this coach's Direct Orders and stays synced with their active store (<strong>{{ $coachActiveStore->name }}</strong>).<br>
+                                        @endif
+                                        <strong>Cash Collection:</strong> Coach collects funds directly from parents/athletes; Commission Apparel invoices coach for manufacturing.<br>
+                                        <strong>Online Credit Card Payment:</strong> Payment is collected securely via Stripe credit card checkout.<br>
+                                        <strong>Pay by Check (Super Admin Only):</strong> Waives online payment requirements for schools/programs paying by check or PO.
+                                    </p>
+                                    @error('payment_mode')<p class="text-red-500 text-xs mt-1 font-bold">{{ $message }}</p>@enderror
+                                </div>
+                            @endif
+
                             <div class="md:col-span-2 pt-2">
                                 <label class="flex items-start gap-3.5 p-4 bg-blue-50/60 border border-blue-200 rounded-xl cursor-pointer hover:bg-blue-50 transition-colors">
                                     <input type="checkbox" name="is_tax_exempt" value="1" {{ old('is_tax_exempt', $user->is_tax_exempt) ? 'checked' : '' }} class="mt-0.5 rounded text-primary focus:ring-primary w-5 h-5">

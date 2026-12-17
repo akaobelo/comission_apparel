@@ -783,6 +783,12 @@ class ParentOrder extends Model
                     'check'  => 'Check',
                     default  => 'Cash',
                 };
+            } elseif ($coach && $coach->payment_mode) {
+                $paymentMode = match($coach->payment_mode) {
+                    'online' => 'Stripe',
+                    'check'  => 'Check',
+                    default  => 'Cash',
+                };
             } elseif ($batchOrders->contains(fn($o) => !empty($o->stripe_session_id) || !empty($o->stripe_payment_intent_id))) {
                 $paymentMode = 'Stripe';
             }
